@@ -31,6 +31,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { comIdDaRequisicao, fail } from "@/lib/api/wrappers";
 import { appDaMeta } from "@/lib/channels/meta/app";
+import { chaveQueAssinaAsEntregas } from "@/lib/channels/meta/app-do-canal";
 import { avisarStatusDoModelo, desfechoDoAviso } from "@/lib/channels/meta/aviso-do-modelo";
 import { lerEnvelopeMeta } from "@/lib/channels/meta/envelope";
 import {
@@ -98,7 +99,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   // Do mesmo lugar que o handshake: BANCO primeiro, `.env` como piso (0257). Sem
   // segredo nenhum configurado a verificação devolve `false` e a entrega morre em
   // 401 — que é o desfecho de hoje, e não um 500.
-  const { appSecret } = await appDaMeta();
+  // Canal com app próprio (migration 8001) confere com a chave DELE, e só com
+  // ela; os demais seguem no app da instalação. Ver `lib/channels/meta/app-do-canal.ts`.
+  const appSecret = await chaveQueAssinaAsEntregas(session);
   if (!verifyMetaSignature(rawBody, req.headers.get("x-hub-signature-256"), appSecret ?? "")) {
     return fail("unauthorized", "invalid_signature", 401, { requestId });
   }

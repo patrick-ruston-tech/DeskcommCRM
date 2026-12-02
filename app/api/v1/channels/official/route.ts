@@ -30,6 +30,7 @@ import { requireRole } from "@/lib/auth/require-role";
 import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
 import { CHANNEL_PROVIDER_META } from "@/lib/channels/capabilities";
 import { appDaMeta, appDaMetaDoAmbiente, embeddedSignupDaInstalacao } from "@/lib/channels/meta/app";
+import { lerChaveCifradaDoAppDoCanal } from "@/lib/channels/meta/app-do-canal";
 import { metaGraphBase } from "@/lib/channels/meta/credentials";
 import { graphBaseUrl } from "@/lib/channels/meta/graph-base";
 import { gravarCanalOficial } from "@/lib/channels/meta/gravar-canal-oficial";
@@ -46,6 +47,16 @@ const conectarSchema = z.object({
   phone_number_id: z.string().min(5),
   waba_id: z.string().min(5),
   token: z.string().min(20),
+  /**
+   * A chave secreta do app da Meta DESTE número, quando ele não é o app da
+   * instalação (migration 8001). Opcional; vazio é o mesmo que ausente. É a
+   * chave que confere a assinatura das entregas deste canal — ver
+   * `lib/channels/meta/app-do-canal.ts`.
+   */
+  app_secret: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().min(16).max(200).optional(),
+  ),
 });
 
 interface DesfechoGravado {
@@ -145,6 +156,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     ? await lerOrigemDaConexao(admin, { organizationId: orgId, channelSessionId: data.id })
     : null;
   const embedded = await embeddedSignupDaInstalacao();
+  // Também em consulta própria e tolerante a banco sem a coluna (8001). Só o
+  // FATO de existir sai daqui — a chave, cifrada ou não, nunca volta num GET.
+  const chaveDoAppDoCanal = data?.id
+    ? await lerChaveCifradaDoAppDoCanal(admin, { organizationId: orgId, channelSessionId: data.id })
+    : null;
   return ok({
     /**
      * A janela da Meta (Embedded Signup, #4074) — `null` quando a instalação não
@@ -163,6 +179,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // `hasToken` em vez do token: uma vez gravado, a tela mostra que EXISTE, nunca
     // qual é. Devolver o segredo para preencher o campo seria vazá-lo a cada render.
     hasToken: Boolean(data?.meta_token_encrypted),
+    /**
+     * Este número usa um app da Meta PRÓPRIO (8001), e não o da instalação: as
+     * entregas dele são conferidas com a chave secreta cadastrada no canal.
+     */
+    appProprio: Boolean(chaveDoAppDoCanal),
     /**
      * DE ONDE veio esta conexão (#4074): `embedded_signup` ou `token_manual`.
      * `null` = coluna ausente (banco anterior à 9328) ou valor desconhecido —
@@ -233,11 +254,21 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const parsed = conectarSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
+    // A chave do app é opcional: quando é ELA que reprova, dizer que os três
+    // campos obrigatórios faltam mandaria o operador conferir o campo errado.
+    if (parsed.error.issues.every((i) => i.path[0] === "app_secret")) {
+      return fail(
+        "invalid_request",
+        t("A chave secreta do aplicativo parece incompleta. Confira e tente de novo, ou deixe o campo em branco."),
+        422,
+        { requestId },
+      );
+    }
     return fail("invalid_request", t("phone_number_id, waba_id e token são obrigatórios"), 422, {
       requestId,
     });
   }
-  const { phone_number_id, waba_id, token } = parsed.data;
+  const { phone_number_id, waba_id, token, app_secret } = parsed.data;
 
   // Validar, cifrar, criar ou ressuscitar a linha, registrar a origem e apontar
   // o webhook do número: o mesmo caminho do Embedded Signup (#4074), num lugar só.
@@ -252,5 +283,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     wabaId: waba_id,
     token,
     origem: ORIGEM_DO_TOKEN_MANUAL,
+    appSecret: app_secret ?? null,
   });
 }

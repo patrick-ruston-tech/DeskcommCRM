@@ -20,6 +20,10 @@ import { metadataInicialDoCanal } from "@/lib/ai/elegibilidade/pre-go-live";
 import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
 import { CHANNEL_PROVIDER_META } from "@/lib/channels/capabilities";
 import {
+  ehColunaDaChaveDoAppAusente,
+  patchDaChaveDoAppDoCanal,
+} from "@/lib/channels/meta/app-do-canal";
+import {
   ROTULOS_DA_ORIGEM,
   registrarOrigemDaConexao,
   type OrigemDaConexaoOficial,
@@ -50,6 +54,13 @@ export async function gravarCanalOficial(input: {
    * Entram no canal novo E na reconexão — mescladas sobre o que já existe.
    */
   metadataExtra?: Record<string, unknown>;
+  /**
+   * A chave secreta do app da Meta DESTE número, quando ele não usa o app da
+   * instalação (migration 8001). Ausente = app da instalação — e, na reconexão,
+   * apaga a chave própria que o canal tivesse: o token e a chave são do mesmo
+   * app e andam juntos. Ver `lib/channels/meta/app-do-canal.ts`.
+   */
+  appSecret?: string | null;
 }): Promise<NextResponse> {
   const { req, requestId, orgId, userId, phoneNumberId, wabaId, token, origem } = input;
   const t = (texto: string) => traduzir(texto, input.idioma);
@@ -99,12 +110,29 @@ export async function gravarCanalOficial(input: {
   } | null;
   const metadataExtra = input.metadataExtra ?? {};
 
+  // A chave do app do canal entra na MESMA escrita do token: gravar o token de
+  // um app com a chave de outro é um canal que envia e nunca recebe.
+  const chaveDoApp = await patchDaChaveDoAppDoCanal(admin, {
+    organizationId: orgId,
+    channelSessionId: existente?.id ?? null,
+    appSecret: input.appSecret,
+  });
+  if (!chaveDoApp.ok) {
+    return fail(
+      "invalid_request",
+      t("cifra indisponível nesta instalação (GUC app.nuvemshop_oauth_key ausente) — o token não foi gravado"),
+      422,
+      { requestId },
+    );
+  }
+
   const linha = {
     organization_id: orgId,
     provider: CHANNEL_PROVIDER_META,
     meta_phone_number_id: phoneNumberId,
     meta_waba_id: wabaId,
     meta_token_encrypted: cifrado,
+    ...chaveDoApp.patch,
     phone_number: validacao.displayPhoneNumber ? `+${validacao.displayPhoneNumber.replace(/\D/g, "")}` : null,
     // O nome do provedor só batiza a conexão; depois dela o nome é do operador.
     display_name: existente?.display_name || (validacao.verifiedName ?? "Canal oficial"),
@@ -155,6 +183,17 @@ export async function gravarCanalOficial(input: {
   }
 
   if (error) {
+    // Banco anterior à 8001 e alguém informou a chave do app: nada foi gravado
+    // (a coluna entrou na mesma escrita do token), e o motivo precisa dizer o
+    // que fazer. Conectar sem a chave continua funcionando nesse banco.
+    if (ehColunaDaChaveDoAppAusente(error)) {
+      return fail(
+        "invalid_request",
+        t("Este banco ainda não aceita a chave secreta por canal. Atualize a estrutura do banco e tente de novo. Nada foi gravado."),
+        422,
+        { requestId },
+      );
+    }
     // Ressuscitar ou criar o canal acima do plano: o gatilho de canais recusa.
     const limite = traduzirLimiteDoPlano(error, input.idioma);
     if (limite) return fail(limite.code, limite.message, 409, { requestId, details: limite.details });
@@ -199,6 +238,8 @@ export async function gravarCanalOficial(input: {
     /** `false` não desfaz a conexão: banco anterior à 9328 não tem a coluna. */
     origemGravada: Boolean(origemRegistrada?.gravada),
     origem: { valor: origem, rotulo: ROTULOS_DA_ORIGEM[origem] },
+    /** O canal ficou com a chave do app DELE (8001), e não com a da instalação. */
+    appProprio: chaveDoApp.appProprio,
     /** `registrado: false` NÃO desfaz a conexão — o canal envia; falta a entrega. */
     webhookRegistro: webhook
       ? { registrado: webhook.registrado, url: webhook.url, erro: webhook.erro, em: webhook.em }

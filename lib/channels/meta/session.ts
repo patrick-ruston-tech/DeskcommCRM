@@ -14,11 +14,18 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ARCHIVED_AT, queryTolerantToMissingArchived } from "../archived";
 import { CHANNEL_PROVIDER_META } from "../capabilities";
+import { lerChaveCifradaDoAppDoCanal } from "./app-do-canal";
 
 export interface MetaWebhookSession {
   id: string;
   organizationId: string;
   wabaId: string | null;
+  /**
+   * A chave secreta CIFRADA do app deste canal (migration 8001), quando o número
+   * usa um app que não é o da instalação. `null`/ausente = vale o app da
+   * instalação. Quem decifra e decide é `lib/channels/meta/app-do-canal.ts`.
+   */
+  appSecretCifrado?: string | null;
 }
 
 /**
@@ -75,6 +82,11 @@ export async function metaSessionByWebhookToken(
     id: data.id,
     organizationId: data.organization_id,
     wabaId: data.meta_waba_id ?? null,
+    // Em consulta própria, tolerante a banco sem a coluna: ver `app-do-canal.ts`.
+    appSecretCifrado: await lerChaveCifradaDoAppDoCanal(admin, {
+      organizationId: data.organization_id,
+      channelSessionId: data.id,
+    }),
   };
 }
 

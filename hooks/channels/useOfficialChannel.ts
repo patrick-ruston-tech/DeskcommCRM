@@ -15,6 +15,11 @@ export interface OfficialChannelState {
   connected: boolean;
   /** Existe token gravado? O token em si NUNCA volta — ver a rota. */
   hasToken: boolean;
+  /**
+   * O número usa um app da Meta próprio, com a chave secreta cadastrada no
+   * canal, e não o app da instalação. A chave em si NUNCA volta.
+   */
+  appProprio?: boolean;
   phoneNumberId: string | null;
   wabaId: string | null;
   /** Base pública da API — usada no painel "Para integrar". */
@@ -66,6 +71,8 @@ export interface ConnectInput {
   phone_number_id: string;
   waba_id: string;
   token: string;
+  /** Opcional: a chave secreta do app da Meta deste número, se não for o da instalação. */
+  app_secret?: string;
 }
 
 export interface RegistroDoWebhook {
