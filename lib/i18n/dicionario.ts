@@ -8570,6 +8570,21 @@ export const DICIONARIO: Traducoes = {
   "Guardado cifrado. Não é exibido de volta em nenhum momento.": {
     es: "Se guarda cifrado y nunca se vuelve a mostrar.",
   },
+  // App da Meta por canal (lib/channels/meta/app-do-canal.ts, migration 8001).
+  "app da Meta próprio": { es: "app de Meta propia" },
+  "Chave secreta do aplicativo (opcional)": { es: "Clave secreta de la aplicación (opcional)" },
+  "•••• (já guardada — preencha de novo ao trocar a credencial)": {
+    es: "•••• (ya guardada; escríbela de nuevo al cambiar la credencial)",
+  },
+  "Preencha só se o token acima for de um aplicativo da Meta diferente do aplicativo desta instalação, por exemplo um aplicativo criado na conta da própria empresa dona do número. É com esta chave que o CRM confere as mensagens recebidas neste número. Em branco, vale o aplicativo da instalação.": {
+    es: "Complétala solo si el token de arriba es de una aplicación de Meta distinta de la aplicación de esta instalación, por ejemplo una aplicación creada en la cuenta de la propia empresa dueña del número. Con esta clave el CRM verifica los mensajes recibidos en este número. En blanco, vale la aplicación de la instalación.",
+  },
+  "A chave secreta do aplicativo parece incompleta. Confira e tente de novo, ou deixe o campo em branco.": {
+    es: "La clave secreta de la aplicación parece incompleta. Revísala e inténtalo de nuevo, o deja el campo en blanco.",
+  },
+  "Este banco ainda não aceita a chave secreta por canal. Atualize a estrutura do banco e tente de novo. Nada foi gravado.": {
+    es: "Esta base de datos todavía no acepta la clave secreta por canal. Actualiza la estructura de la base de datos e inténtalo de nuevo. No se guardó nada.",
+  },
   "Validando com a Meta…": { es: "Validando con Meta…" },
   "Validar e conectar": { es: "Validar y conectar" },
   "Canal conectado.": { es: "Canal conectado." },

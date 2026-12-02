@@ -77,7 +77,10 @@ describe("0087 · o canal da sessão chega ao clone", () => {
     // `meta_connection_origin` (migration 9328, #4074) entra de propósito: registra
     // se a conexão nasceu do Embedded Signup ou de token colado à mão. A cerca
     // continua valendo — é ela que pega coluna `meta_*` que apareça SEM intenção.
+    // `meta_app_secret_encrypted` (migration 8001) entra de propósito: é a chave
+    // secreta do app da Meta do próprio número, quando ele não usa o da instalação.
     expect(cols).toEqual([
+      "meta_app_secret_encrypted",
       "meta_connection_origin",
       "meta_phone_number_id",
       "meta_token_encrypted",

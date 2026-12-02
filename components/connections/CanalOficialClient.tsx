@@ -68,17 +68,22 @@ export function CanalOficialClient() {
   const { data, isPending } = useOfficialChannel();
   const conectar = useConnectOfficialChannel();
   const registrarWebhook = useRegistrarWebhookOficial();
-  const [form, setForm] = useState({ phone_number_id: "", waba_id: "", token: "" });
+  const [form, setForm] = useState({ phone_number_id: "", waba_id: "", token: "", app_secret: "" });
 
   const estado = data?.data;
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
-    const r = await conectar.mutateAsync(form);
+    // A chave do app só vai no corpo quando foi preenchida: em branco é "este
+    // número usa o app da instalação", e é assim que o servidor lê a ausência.
+    const { app_secret, ...obrigatorios } = form;
+    const chave = app_secret.trim();
+    const r = await conectar.mutateAsync(chave ? { ...obrigatorios, app_secret: chave } : obrigatorios);
     toast.success(`${t("Conectado:")} ${r.data.displayName} ${r.data.phoneNumber ?? ""}`.trim());
     // O token some do formulário assim que grava — deixá-lo na tela seria mantê-lo
-    // em memória do navegador sem motivo, e ele não volta em nenhum GET.
-    setForm((f) => ({ ...f, token: "" }));
+    // em memória do navegador sem motivo, e ele não volta em nenhum GET. A chave
+    // do app some junto, pelo mesmo motivo.
+    setForm((f) => ({ ...f, token: "", app_secret: "" }));
   }
 
   if (isPending) return <p className="text-sm text-muted-foreground">{t("Carregando…")}</p>;
@@ -106,6 +111,12 @@ export function CanalOficialClient() {
               <Badge variant="outline" data-testid="origem-da-conexao">
                 {t("conectado por")} {t(estado.origem.rotulo)}
                 {estado.origem.inferida ? ` ${t("(anterior ao registro)")}` : ""}
+              </Badge>
+            ) : null}
+            {/* Mostra que o número usa um app próprio, nunca a chave dele. */}
+            {estado.appProprio ? (
+              <Badge variant="outline" data-testid="app-proprio-do-canal">
+                {t("app da Meta próprio")}
               </Badge>
             ) : null}
           </div>
@@ -303,6 +314,27 @@ export function CanalOficialClient() {
             />
             <span className="text-xs text-muted-foreground">
               {t("Guardado cifrado. Não é exibido de volta em nenhum momento.")}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="app-secret-do-canal">
+              {t("Chave secreta do aplicativo (opcional)")}
+            </Label>
+            <Input
+              id="app-secret-do-canal"
+              type="password"
+              autoComplete="off"
+              value={form.app_secret}
+              onChange={(e) => setForm((f) => ({ ...f, app_secret: e.target.value }))}
+              placeholder={
+                estado?.appProprio ? t("•••• (já guardada — preencha de novo ao trocar a credencial)") : ""
+              }
+              data-testid="campo-chave-do-app-do-canal"
+            />
+            <span className="text-xs text-muted-foreground">
+              {t(
+                "Preencha só se o token acima for de um aplicativo da Meta diferente do aplicativo desta instalação, por exemplo um aplicativo criado na conta da própria empresa dona do número. É com esta chave que o CRM confere as mensagens recebidas neste número. Em branco, vale o aplicativo da instalação.",
+              )}
             </span>
           </div>
           <Button type="submit" disabled={conectar.isPending} data-testid="btn-conectar">
