@@ -30,6 +30,10 @@ export interface WebhookSourceRow {
   meta_lead_retrieval: boolean;
   /** O token da página existe? O valor nunca volta. */
   has_meta_page_token: boolean;
+  /** Webhook do Kommo (fork, 8003): a conta do Kommo ligada a esta fonte. */
+  kommo_subdomain?: string | null;
+  /** O token do Kommo existe? O valor nunca volta. */
+  has_kommo_token?: boolean;
   created_at: string;
   updated_at: string;
   /** Quem mexeu por último (migration 0101). `null` nas fontes anteriores a ela. */
@@ -112,6 +116,9 @@ export function useUpdateWebhookSource() {
       meta_page_id?: string | null;
       meta_page_token?: string | null;
       meta_lead_retrieval?: boolean;
+      /** Webhook do Kommo (fork, 8003). O token vai de ida e nunca volta. */
+      kommo_subdomain?: string | null;
+      kommo_token?: string | null;
     }) => apiClient.patch<{ data: WebhookSourceRow }>(`/api/v1/webhook-sources/${id}`, patch),
     onError: showApiError,
     onSuccess: () => {

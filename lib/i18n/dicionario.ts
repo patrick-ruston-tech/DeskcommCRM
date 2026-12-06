@@ -8866,6 +8866,39 @@ export const DICIONARIO: Traducoes = {
   "Guardado cifrado. Não é exibido de volta em nenhum momento.": {
     es: "Se guarda cifrado y nunca se vuelve a mostrar.",
   },
+  // Webhook do Kommo na fonte de captação (lib/webhooks/kommo.ts, migration 8003).
+  "Webhook do Kommo": { es: "Webhook de Kommo" },
+  "Os leads que entram no Kommo (por exemplo, dos formulários de anúncio) chegam neste funil. No Kommo, cadastre o endereço abaixo como webhook de lead adicionado ou de mudança de etapa e cole aqui o subdomínio e o token de longa duração de uma integração privada da conta.": {
+    es: "Los leads que entran en Kommo (por ejemplo, de los formularios de anuncios) llegan a este embudo. En Kommo, registra la dirección de abajo como webhook de lead agregado o de cambio de etapa y pega aquí el subdominio y el token de larga duración de una integración privada de la cuenta.",
+  },
+  "Copiar endereço para o Kommo": { es: "Copiar dirección para Kommo" },
+  "Subdomínio do Kommo": { es: "Subdominio de Kommo" },
+  "o que vem antes de .kommo.com": { es: "lo que va antes de .kommo.com" },
+  "Token de longa duração do Kommo": { es: "Token de larga duración de Kommo" },
+  "Cole o token do Kommo": { es: "Pega el token de Kommo" },
+  "Kommo conectado.": { es: "Kommo conectado." },
+  "Salvar Kommo": { es: "Guardar Kommo" },
+  "Kommo desconectado.": { es: "Kommo desconectado." },
+  "Desconectar Kommo": { es: "Desconectar Kommo" },
+  "Conta do Kommo ligada:": { es: "Cuenta de Kommo conectada:" },
+  "Informe o subdomínio da conta do Kommo (o que vem antes de .kommo.com).": {
+    es: "Indica el subdominio de la cuenta de Kommo (lo que va antes de .kommo.com).",
+  },
+  "Cole o token de longa duração do Kommo junto com o subdomínio.": {
+    es: "Pega el token de larga duración de Kommo junto con el subdominio.",
+  },
+  "Não conseguimos confirmar este token com o Kommo. Confira o subdomínio e se o token de longa duração foi copiado inteiro e ainda vale.": {
+    es: "No pudimos confirmar este token con Kommo. Revisa el subdominio y si el token de larga duración se copió completo y sigue vigente.",
+  },
+  "Não foi possível guardar o token do Kommo com segurança: a chave de cifra desta instalação não está ativa. Quem administra o servidor resolve rodando o update.sh, que gera e ativa a chave.": {
+    es: "No se pudo guardar el token de Kommo de forma segura: la clave de cifrado de esta instalación no está activa. Quien administra el servidor lo resuelve ejecutando update.sh, que genera y activa la clave.",
+  },
+  "O Kommo avisou um lead, mas esta fonte não tem o token do Kommo dessa conta. Cole o subdomínio e o token de longa duração na fonte para os próximos entrarem.": {
+    es: "Kommo avisó de un lead, pero esta fuente no tiene el token de Kommo de esa cuenta. Pega el subdominio y el token de larga duración en la fuente para que entren los próximos.",
+  },
+  "O Kommo avisou um lead, mas a busca do lead e do contato na API do Kommo não deu certo: o token pode ter sido revogado, o lead pode estar sem contato, ou o Kommo não respondeu.": {
+    es: "Kommo avisó de un lead, pero la búsqueda del lead y del contacto en la API de Kommo falló: el token puede haber sido revocado, el lead puede no tener contacto o Kommo no respondió.",
+  },
   // App da Meta por canal (lib/channels/meta/app-do-canal.ts, migration 8001).
   "app da Meta próprio": { es: "app de Meta propia" },
   "Chave secreta do aplicativo (opcional)": { es: "Clave secreta de la aplicación (opcional)" },

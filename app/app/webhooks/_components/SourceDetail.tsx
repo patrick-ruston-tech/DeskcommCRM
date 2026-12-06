@@ -50,6 +50,7 @@ import {
 import { useT } from "@/hooks/i18n/useT";
 import { WebhookFormFieldsEditor } from "./WebhookFormFieldsEditor";
 import { LeadAdsDaMeta } from "./LeadAdsDaMeta";
+import { WebhookDoKommo } from "./WebhookDoKommo";
 
 interface Props {
   source: WebhookSourceRow;
@@ -453,6 +454,8 @@ export function SourceDetail({ source, open, onOpenChange }: Props) {
           </section>
 
           <LeadAdsDaMeta source={source} />
+
+          <WebhookDoKommo source={source} />
 
           <section className="space-y-2">
             <p className="text-sm font-medium text-text">{t("Personalizar perguntas do formulário")}</p>

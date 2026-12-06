@@ -76123,6 +76123,32 @@ $$;
 
 revoke execute on function public.fn_fonte_do_lead_ads_so_pelo_servidor() from public, anon;
 
+-- ---- a fonte do Kommo só muda o token pelo servidor: a função (migration 8003) ----
+-- Espelho da 8003 (série do fork). Fica ACIMA da VARREDURA anon; colunas e
+-- gatilho estão no bloco da 8003, logo depois do bloco da 9320.
+create or replace function public.fn_fonte_do_kommo_so_pelo_servidor()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  if current_user not in ('authenticated', 'anon') then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if new.kommo_subdomain is not null or new.kommo_token_encrypted is not null then
+      raise exception 'webhook_source_kommo_server_only' using errcode = '42501';
+    end if;
+  elsif row(new.kommo_subdomain, new.kommo_token_encrypted)
+        is distinct from row(old.kommo_subdomain, old.kommo_token_encrypted) then
+    raise exception 'webhook_source_kommo_server_only' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.fn_fonte_do_kommo_so_pelo_servidor() from public, anon;
+
 -- ---- lembrete ao dono e link da reunião (migration 9326) ----
 -- Espelho idempotente da 9326 (ver o cabeçalho dela).
 -- 1. A ESCOLHA DO DONO. Nasce desligada: quem já recebe o aviso de "marcado"
@@ -97298,6 +97324,31 @@ begin
     before insert or update on public.webhook_sources
     for each row execute function public.fn_fonte_do_lead_ads_so_pelo_servidor();
 end $fonte_do_lead_ads$;
+
+notify pgrst, 'reload schema';
+
+-- ---- a fonte do Kommo guarda o subdomínio e o token (migration 8003) ----
+-- Espelho da 8003 (série do fork; o porquê está no cabeçalho dela). O webhook do
+-- Kommo traz só ids; o token de longa duração da conta busca lead e contato.
+alter table public.webhook_sources
+  add column if not exists kommo_subdomain text;
+
+alter table public.webhook_sources
+  add column if not exists kommo_token_encrypted bytea;
+
+comment on column public.webhook_sources.kommo_subdomain is
+  'Subdomínio da conta do Kommo (<sub>.kommo.com) cujo webhook esta fonte recebe. O aviso com account[subdomain] diferente é recusado. Migration 8003 (série do fork).';
+
+comment on column public.webhook_sources.kommo_token_encrypted is
+  'Token de longa duração da integração privada do Kommo, cifrado por fn_encrypt_oauth. Write-only: a leitura devolve has_kommo_token. Migration 8003 (série do fork).';
+
+do $fonte_do_kommo$
+begin
+  drop trigger if exists trg_fonte_do_kommo_so_pelo_servidor on public.webhook_sources;
+  create trigger trg_fonte_do_kommo_so_pelo_servidor
+    before insert or update on public.webhook_sources
+    for each row execute function public.fn_fonte_do_kommo_so_pelo_servidor();
+end $fonte_do_kommo$;
 
 notify pgrst, 'reload schema';
 
