@@ -39,6 +39,8 @@ import {
   type RdStationMapped,
 } from "@/lib/webhooks/rdstation";
 import { isElementorPayload, mapElementorPayload, type ElementorMapped } from "@/lib/webhooks/elementor";
+import { fonteDoTresC } from "@/lib/webhooks/tres-c";
+import { tratarEventoDoTresC } from "@/lib/webhooks/tres-c-evento";
 import {
   motivoDaRecusaDaCriacao,
   origemDaPagina,
@@ -265,6 +267,36 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     if (k.startsWith("authorization") || k === "cookie") return;
     headersJson[key] = value;
   });
+
+  // Discador 3C (fork): a fonte que se chama "3C ..." recebe os eventos de
+  // ligação e NUNCA cria lead; move o negócio e cria a tarefa da SDR
+  // (`lib/webhooks/tres-c-evento.ts`). Só o nome da fonte liga este desvio, então
+  // nenhuma fonte que já existe muda de comportamento. Um corpo que não tem a
+  // forma do 3C, numa fonte "3C", fica só no log: o caminho genérico criaria um
+  // lead fantasma com o telefone que viesse no topo.
+  if (fonteDoTresC(source.name)) {
+    const r = await tratarEventoDoTresC({
+      admin,
+      fonte: {
+        id: source.id as string,
+        organization_id: source.organization_id as string,
+        name: (source.name as string | null) ?? null,
+        default_pipeline_id: (source.default_pipeline_id as string | null) ?? null,
+      },
+      payload,
+      rawBody,
+      headers: headersJson,
+      token,
+      requestId,
+      origem: origemDaCaptacao,
+    });
+    if (r.status >= 500) return fail("internal_error", "3c_event_failed", 500, { requestId });
+    return ok(
+      { desfecho: r.desfecho, lead_id: r.leadId ?? null, categoria: r.categoria ?? null, tarefa_id: r.tarefaId ?? null },
+      { requestId },
+    );
+  }
+
   await admin.from("webhook_events_log").insert({
     organization_id: source.organization_id,
     provider: "generic",

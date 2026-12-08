@@ -51,7 +51,9 @@ export type MotivoDaRecusa =
   /** Formulário da Meta: a busca das respostas falhou (token, permissão, tempo). */
   | "lead_ads_busca_falhou"
   /** Formulário da Meta: a fonte dona da página está pausada. */
-  | "lead_ads_fonte_pausada";
+  | "lead_ads_fonte_pausada"
+  /** Evento do 3C (fork): o `identifier` (cv-<id>) e o telefone não acharam negócio no funil da fonte. */
+  | "tres_c_lead_nao_encontrado";
 
 /** O que a tela mostra para cada motivo, em português de gente. */
 export const MOTIVO_DA_RECUSA_LABEL: Record<MotivoDaRecusa, string> = {
@@ -75,6 +77,8 @@ export const MOTIVO_DA_RECUSA_LABEL: Record<MotivoDaRecusa, string> = {
     "A busca das respostas na Meta não deu certo: o token pode ter vencido, estar sem permissão de leads, ou a Meta não respondeu. Confira o token da página nesta fonte.",
   lead_ads_fonte_pausada:
     "A Meta avisou um lead da página desta fonte, mas a fonte está pausada. Reative-a para os próximos entrarem.",
+  tres_c_lead_nao_encontrado:
+    "O 3C avisou uma ligação tabulada, mas nenhum negócio do funil desta fonte tem esse identificador (cv-<id>) nem esse telefone. Nada foi criado: confira se o lead foi importado no funil e reenvie ou trate à mão.",
 };
 
 /**

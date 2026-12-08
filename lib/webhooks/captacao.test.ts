@@ -52,6 +52,7 @@ describe("motivoDaRecusaDaCriacao (#2297, caminho 4)", () => {
         "lead_ads_busca_falhou",
         "lead_ads_fonte_pausada",
         "lead_ads_sem_respostas",
+        "tres_c_lead_nao_encontrado",
         "recusa_da_regra",
         "sem_campo_mapeavel",
       ].sort(),

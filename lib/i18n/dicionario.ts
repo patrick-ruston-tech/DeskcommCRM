@@ -22936,6 +22936,8 @@ export const DICIONARIO: Traducoes = {
   "O aviso da Meta chegou sem as respostas do formulário, e a busca das respostas está desligada nesta fonte. Cole o token da página e ligue a busca para os próximos entrarem.": { es: "El aviso de Meta llegó sin las respuestas del formulario, y la búsqueda de respuestas está desactivada en esta fuente. Pega el token de la página y activa la búsqueda para que entren los próximos." },
   "A busca das respostas na Meta não deu certo: o token pode ter vencido, estar sem permissão de leads, ou a Meta não respondeu. Confira o token da página nesta fonte.": { es: "La búsqueda de respuestas en Meta no funcionó: el token puede haber vencido, no tener permiso de leads, o Meta no respondió. Revisa el token de la página en esta fuente." },
   "A Meta avisou um lead da página desta fonte, mas a fonte está pausada. Reative-a para os próximos entrarem.": { es: "Meta avisó un lead de la página de esta fuente, pero la fuente está en pausa. Reactívala para que entren los próximos." },
+  // Fonte do 3C (lib/webhooks/tres-c-evento.ts, fork).
+  "O 3C avisou uma ligação tabulada, mas nenhum negócio do funil desta fonte tem esse identificador (cv-<id>) nem esse telefone. Nada foi criado: confira se o lead foi importado no funil e reenvie ou trate à mão.": { es: "3C avisó de una llamada tabulada, pero ningún negocio del embudo de esta fuente tiene ese identificador (cv-<id>) ni ese teléfono. No se creó nada: revisa si el lead fue importado en el embudo y reenvía o trátalo a mano." },
 
   // o botão de exportar a conversa (#1982) NÃO mora aqui: o PR #4207, aberto
   // antes, é quem entrega essa tela — duas entregas da mesma fatia viram dois
