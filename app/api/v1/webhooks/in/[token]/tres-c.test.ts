@@ -84,6 +84,8 @@ interface Mundo {
   negocioPorTelefone: Record<string, unknown> | null;
   logsAnteriores: Array<{ id: string; status: string }>;
   tarefasDoNegocio: Array<{ id: string; description: string }>;
+  /** Erro do insert no `event_log` (pedido de transcrição). */
+  erroDoEventLog?: { message: string } | null;
 }
 let m: Mundo;
 
@@ -102,6 +104,7 @@ function responder(c: Cadeia): Resposta {
   if (c.tabela === "contacts") return { data: m.negocioPorTelefone ? [{ id: "contato-1" }] : [] };
   if (c.tabela === "crm_stages") return { data: ETAPAS };
   if (c.tabela === "crm_tasks") return { data: m.tarefasDoNegocio };
+  if (c.tabela === "event_log") return { data: null, error: m.erroDoEventLog ?? null };
   return { data: null };
 }
 
@@ -260,5 +263,56 @@ describe("fonte 3C · Tabatinga", () => {
     expect(h.criarTarefa).not.toHaveBeenCalled();
     const logs = insercoes("webhook_events_log");
     expect((logs[0]!.passos[0]!.args[0] as Record<string, unknown>).event_type).toBe("lead_capture.received");
+  });
+});
+
+describe("fonte 3C · transcrição e resumo (chave por fonte)", () => {
+  const pedidos = () => insercoes("event_log");
+
+  it("chave DESLIGADA (padrão): nada é enfileirado", async () => {
+    await enviar(historico("Atendeu", { recording: "https://macro.3c.plus/api/v1/calls/chamada-777/recording" }));
+    expect(h.criarTarefa).toHaveBeenCalledTimes(1);
+    expect(pedidos()).toHaveLength(0);
+  });
+
+  it("chave LIGADA e ligação conectada: pede a transcrição DEPOIS de mover e criar a tarefa", async () => {
+    m.fonte = { ...FONTE, transcribe_calls: true };
+    const res = await enviar(historico("Atendeu", { recording: "https://macro.3c.plus/api/v1/calls/chamada-777/recording", recorded: true }));
+    expect(res.status).toBe(200);
+    const ins = pedidos();
+    expect(ins).toHaveLength(1);
+    const linha = ins[0]!.passos[0]!.args[0] as Record<string, unknown>;
+    expect(linha).toMatchObject({ organization_id: ORG, event_type: "tres_c.transcricao_pedida", entity_kind: "lead", entity_id: "lead-1" });
+    expect(linha.payload).toMatchObject({
+      webhook_source_id: "fonte-3c",
+      lead_id: "lead-1",
+      chamada_id: "chamada-777",
+      gravacao: "https://macro.3c.plus/api/v1/calls/chamada-777/recording",
+      gravada: true,
+      categoria: "em_atendimento",
+    });
+    // A ordem: o pedido nasce depois do movimento e da tarefa.
+    const ordem = h.banco.cadeias.map((c) => c.tabela);
+    expect(ordem.lastIndexOf("event_log")).toBeGreaterThan(ordem.lastIndexOf("crm_tasks"));
+    expect(h.moverLead).toHaveBeenCalledTimes(1);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "webhook.tres_c_event", metadata: expect.objectContaining({ transcricao_pedida: true }) }),
+    );
+  });
+
+  it("chave LIGADA mas ligação que não conectou: não pede transcrição", async () => {
+    m.fonte = { ...FONTE, transcribe_calls: true };
+    await enviar(historico("Caixa postal"));
+    expect(pedidos()).toHaveLength(0);
+  });
+
+  it("falha ao enfileirar não afeta etapa, tarefa nem a resposta ao 3C", async () => {
+    m.fonte = { ...FONTE, transcribe_calls: true };
+    m.erroDoEventLog = { message: "falha simulada" };
+    const res = await enviar(historico("Atendeu"));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: { desfecho: string } }).data.desfecho).toBe("processado");
+    expect(h.moverLead).toHaveBeenCalledTimes(1);
+    expect(h.criarTarefa).toHaveBeenCalledTimes(1);
   });
 });

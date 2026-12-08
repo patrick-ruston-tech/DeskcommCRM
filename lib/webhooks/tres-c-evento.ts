@@ -35,6 +35,7 @@ import { portaDaAplicacao } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { criarTarefaInterna } from "@/lib/tarefas/criar-tarefa";
 import { registrarCaptacao } from "@/lib/webhooks/captacao";
+import { pedirTranscricao } from "@/lib/webhooks/tres-c-transcricao";
 import {
   CONECTOU,
   ETAPA_DA_CATEGORIA,
@@ -83,6 +84,8 @@ export interface ResultadoDoTresC {
   categoria?: CategoriaDaTabulacao;
   etapa?: { de: string | null; para: string | null; movido: boolean };
   tarefaId?: string | null;
+  /** O pedido de transcrição foi publicado no `event_log`? */
+  transcricaoPedida?: boolean;
 }
 
 /** A coluna de `custom_fields` do negócio que guarda `cv-<id>`. */
@@ -180,6 +183,27 @@ async function tarefaJaCriada(admin: SupabaseClient, orgId: string, leadId: stri
   return ((data as Array<{ description: string | null }> | null) ?? []).some((t) =>
     (t.description ?? "").includes(marcador),
   );
+}
+
+/**
+ * A chave `webhook_sources.transcribe_calls` (migration 8002), DESLIGADA por
+ * padrão. Lida à parte, e não no SELECT da rota, de propósito: num clone em
+ * que o apêndice do baseline ainda não rodou, a coluna não existe — e um erro
+ * aqui só desliga a transcrição, em vez de derrubar a captação de toda fonte.
+ */
+async function transcricaoLigadaNaFonte(admin: SupabaseClient, orgId: string, fonteId: string): Promise<boolean> {
+  try {
+    const { data, error } = await admin
+      .from("webhook_sources")
+      .select("transcribe_calls")
+      .eq("id", fonteId)
+      .eq("organization_id", orgId)
+      .maybeSingle();
+    if (error) return false;
+    return (data as { transcribe_calls?: boolean | null } | null)?.transcribe_calls === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoDoTresC> {
@@ -400,6 +424,23 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
 
     const erro = [erroDoMovimento, erroDaTarefa].filter(Boolean).join(" | ") || undefined;
     await fecharLog(erro ? "error" : "processed", erro);
+
+    // ── 6. Transcrição e resumo (DEPOIS de etapa e tarefa, nunca no caminho) ──
+    // Só ligação que conectou, só com a chave da fonte ligada. O trabalho vai
+    // para o `event_log`; `pedirTranscricao` nunca lança.
+    const transcricaoPedida =
+      CONECTOU[categoria] && (await transcricaoLigadaNaFonte(admin, orgId, fonte.id))
+        ? await pedirTranscricao(admin, orgId, {
+            webhook_source_id: fonte.id,
+            lead_id: negocio.id,
+            contact_id: negocio.contact_id,
+            chamada_id: lido.chamadaId!,
+            gravacao: lido.gravacao,
+            gravada: lido.gravada,
+            tabulacao: lido.qualificacao.nome,
+            categoria,
+          })
+        : false;
     await audit({
       action: "webhook.tres_c_event",
       organizationId: orgId,
@@ -414,6 +455,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
         etapa_para: movido ? (alvo?.name ?? null) : (atual?.name ?? null),
         movido,
         tarefa_id: tarefaId,
+        transcricao_pedida: transcricaoPedida,
         erro: erro ?? null,
       },
     });
@@ -424,6 +466,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
       categoria,
       etapa: { de: atual?.name ?? null, para: movido ? (alvo?.name ?? null) : (atual?.name ?? null), movido },
       tarefaId,
+      transcricaoPedida,
     };
   } catch (err) {
     const mensagem = err instanceof Error ? err.message : String(err);

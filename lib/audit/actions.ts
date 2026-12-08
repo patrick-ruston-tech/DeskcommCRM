@@ -1778,6 +1778,10 @@ export const AUDIT_ACTIONS = [
   // Evento do discador 3C numa fonte de captação "3C ..." (fork): tabulação,
   // etapa de/para, tarefa criada ou o motivo de não ter feito nada.
   "webhook.tres_c_event",
+  // Transcrição e resumo de uma ligação conectada do 3C (fork): o desfecho
+  // (resumida, gravação indisponível em 24 h, sem credencial...). Metadata sem
+  // telefone, transcrição, resumo, URL da gravação nem token.
+  "webhook.tres_c_transcricao",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */

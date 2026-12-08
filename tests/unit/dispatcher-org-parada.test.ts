@@ -59,6 +59,7 @@ import { lgpdRedactHandler } from "@/workers/lgpd-redact-worker.handler";
 import { mediaDeriveHandler } from "@/workers/media-derive-worker.handler";
 import { mediaPersistHandler } from "@/workers/media-persist-worker.handler";
 import { ragIndexerHandler } from "@/workers/rag-indexer.handler";
+import { tresCTranscricaoHandler } from "@/lib/webhooks/tres-c-transcricao.handler";
 
 const RODA: EventHandler[] = [
   followupReactivityHandler,
@@ -106,6 +107,8 @@ const PULA: EventHandler[] = [
   reenvioDesaceleradoHandler,
   // Retomar ao devolver: o desfecho é um turno que fala com o cliente.
   retomadaAoDevolverHandler,
+  // Transcrição da ligação do 3C (fork): IA paga e rede de terceiro.
+  tresCTranscricaoHandler,
 ];
 
 const PREFIXO_DE_TESTE = "teste-org-parada";
