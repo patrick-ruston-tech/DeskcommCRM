@@ -276,9 +276,9 @@ const REGRAS: ReadonlyArray<readonly [RegExp, CategoriaDaTabulacao]> = [
   [/^(ni)$|numero (invalido|errado|inexistente|nao existe)|nao existe|telefone (invalido|errado)|engano/, "numero_invalido"],
   [/^(va)$|visita|agend\w* (visita|plantao|loja)/, "visita_agendada"],
   [/^(si)$|sem interesse|nao tem interesse|desinteress|nao quer|ja comprou|tirar da lista|remover da lista|nao ligar/, "sem_interesse"],
-  [/^(na)$|nao atend|caixa postal|secretaria eletronica|ocupado|sem resposta|nao responde|chamada (perdida|falhou)|falha|desligou|mudo|ninguem atendeu|limite de tempo excedido|abandon|\bamd\b/, "nao_atendeu"],
+  [/^(na)$|nao atend|nao conect|desconect|sem conex|caixa postal|secretaria eletronica|ocupado|sem resposta|nao responde|chamada (perdida|falhou)|falha|desligou|mudo|ninguem atendeu|limite de tempo excedido|abandon|\bamd\b/, "nao_atendeu"],
   [/^(rt)$|retorn|ligar (depois|mais tarde|outro dia|amanha)|pediu (contato|retorno)|callback|reagend|agendamento|agendad/, "retorno"],
-  [/^(qg|at)$|bant|qualificad|interessad|atendeu|conversou|em atendimento|conectad|contato (efetivo|realizado)|passar|gabriel/, "em_atendimento"],
+  [/^(qg|at)$|bant|qualificad|interessad|atendeu|conversou|em atendimento|conect|contato (efetivo|realizado)|passar|gabriel/, "em_atendimento"],
 ];
 
 /**
