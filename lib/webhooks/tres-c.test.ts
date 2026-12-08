@@ -110,6 +110,13 @@ describe("categoriaDaTabulacao", () => {
     ["AT", "em_atendimento"],
     ["QG", "em_atendimento"],
     ["BANT incompleto", "em_atendimento"],
+    // Tabulação personalizada da campanha "Macro · Tabatinga retomada" (08/12, Andreia ficou em Repescagem).
+    ["Conectou", "em_atendimento"],
+    ["CONECTOU", "em_atendimento"],
+    ["Conectado", "em_atendimento"],
+    ["Não conectou", "nao_atendeu"],
+    ["Sem conexão", "nao_atendeu"],
+    ["Desconectou", "nao_atendeu"],
     ["Cliente bravo com a obra", "nao_mapeada"],
   ];
   for (const [tabulacao, esperado] of casos) {
