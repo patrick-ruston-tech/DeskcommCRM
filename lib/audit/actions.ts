@@ -1775,6 +1775,9 @@ export const AUDIT_ACTIONS = [
   "channel.webchat_key_rotated",
   // Pausa do chat: emitida só quando o valor MUDA. Metadata leva o canal e o novo valor.
   "channel.webchat_paused",
+  // Evento do discador 3C numa fonte de captação "3C ..." (fork): tabulação,
+  // etapa de/para, tarefa criada ou o motivo de não ter feito nada.
+  "webhook.tres_c_event",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */
