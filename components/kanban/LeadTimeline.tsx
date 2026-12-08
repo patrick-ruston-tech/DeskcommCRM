@@ -80,7 +80,7 @@ function Linha({ item, aoVivo }: { item: TimelineItemView; aoVivo?: boolean }) {
         {/* Resumo da ligação do 3C (fork): mora no payload — o que a cascata de
             LGPD redige — e é texto do resumo, não frase do produto: sem t(). */}
         {typeof item.payload?.resumo_da_ligacao === "string" && item.payload.resumo_da_ligacao.trim() !== "" && (
-          <p className="mt-1 whitespace-pre-line rounded border border-border px-2 py-1 text-xs text-text" data-resumo-da-ligacao>
+          <p className="mt-1 whitespace-pre-line rounded-md border border-border px-2 py-1 text-xs text-text" data-resumo-da-ligacao>
             {item.payload.resumo_da_ligacao}
           </p>
         )}
