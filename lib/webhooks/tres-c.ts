@@ -63,9 +63,17 @@ function primeiro(...vs: unknown[]): string | null {
   return null;
 }
 
-/** Os envelopes conhecidos: o corpo pode vir cru, em `data`, em `body` ou em `body.data`. */
+/**
+ * Os envelopes conhecidos: o corpo pode vir cru, em `data`, em `body` ou em `body.data`.
+ * O webhook real do 3C (09/12) manda o corpo DENTRO de uma chave com o nome do evento:
+ * `{"call-history-was-created": {callHistory, hangupCause, qualificationList, ...}}`.
+ */
 function envelopes(payload: Obj): Obj[] {
   const lista: Obj[] = [payload];
+  for (const nome of [EVENTO_HISTORICO, EVENTO_CONECTOU]) {
+    const porNome = obj(payload[nome]);
+    if (porNome) lista.push(porNome);
+  }
   const body = obj(payload.body);
   const data = obj(payload.data);
   if (data) lista.push(data);
@@ -78,6 +86,7 @@ function envelopes(payload: Obj): Obj[] {
 }
 
 function nomeDoEvento(payload: Obj): string | null {
+  for (const nome of [EVENTO_HISTORICO, EVENTO_CONECTOU]) if (obj(payload[nome])) return nome;
   for (const e of envelopes(payload)) {
     const n = primeiro(e.event, e.event_name, e.eventName, e.webhook_event, e.type);
     if (n && /^call-(was-connected|history-was-created)$/.test(n)) return n;
@@ -89,6 +98,16 @@ function historicoDe(payload: Obj): Obj | null {
   for (const e of envelopes(payload)) {
     const h = obj(e.callHistory) ?? obj(e.call_history);
     if (h) return h;
+  }
+  return null;
+}
+
+/** Texto da causa do desligamento (`hangupCause.text`, irmão do `callHistory` no evento real). */
+function causaEmTextoDe(payload: Obj): string | null {
+  for (const e of envelopes(payload)) {
+    const c = obj(e.hangupCause) ?? obj(e.hangup_cause);
+    const t = c ? primeiro(c.text, c.name) : null;
+    if (t) return t;
   }
   return null;
 }
@@ -205,7 +224,7 @@ export function lerEventoDoTresC(payload: unknown): EventoLidoDoTresC | null {
     telefone: telefoneCru ? normalizePhoneBR(telefoneCru) : null,
     qualificacao,
     statusId: primeiro(base.status_id, base.status),
-    causaDoDesligamento: primeiro(base.hangup_cause, base.hangupCause),
+    causaDoDesligamento: primeiro(causaEmTextoDe(p), base.hangup_cause, base.hangupCause),
     agente: primeiro(agente?.name, agente?.id, base.agent_name, base.agent_id),
     campanha: primeiro(campanha?.name, campanha?.id, base.campaign_name, base.campaign_id),
     dataInformada: primeiro(
@@ -309,7 +328,7 @@ const REGRAS: ReadonlyArray<readonly [RegExp, CategoriaDaTabulacao]> = [
  * números de `status_id` não estão publicados; usa-se a causa do desligamento
  * e palavras do próprio status.
  */
-const STATUS_SEM_CONEXAO = /not.?answer|no.?answer|busy|failed|abandon|\bamd\b|voicemail|cancel|nao atend|ocupado|caixa/;
+const STATUS_SEM_CONEXAO = /not.?answer|no.?answer|busy|failed|abandon|\bamd\b|voicemail|cancel|nao atend|ocupado|caixa|unallocated|unassigned|barred|rejected|unavailable/;
 
 export function categoriaDaTabulacao(lido: Pick<EventoLidoDoTresC, "qualificacao" | "statusId" | "causaDoDesligamento">): CategoriaDaTabulacao {
   const nome = lido.qualificacao.nome ? normalizarRotulo(lido.qualificacao.nome) : "";

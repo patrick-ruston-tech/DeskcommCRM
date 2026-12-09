@@ -82,6 +82,47 @@ describe("isTresCPayload / lerEventoDoTresC", () => {
     expect(r?.identificador).toBe("cv-1");
   });
 
+  it("evento REAL do 3C (09/12): corpo dentro da chave com o nome do evento; causa em hangupCause.text", () => {
+    const corpo = {
+      bootTime: "2026-12-09T14:14:52.077726132Z",
+      callHistory: {
+        _id: "6b19625ce43c25de010e7784",
+        sid: "",
+        list: { id: 5404645, name: "tab_c11_altus_perdido_intencao_20261209.csv" },
+        agent: { id: 0, name: null },
+        number: "5512900000000",
+        status: 15,
+        campaign: { id: 348218, name: "Macro · Tabatinga retomada" },
+        recorded: true,
+        hangup_cause: 131,
+        mailing_data: {
+          _id: "m1",
+          data: { Nome: "Lead Teste", cluster_origem: "11 - altus_perdido_intencao" },
+          phone: "5512900000000",
+          identifier: "cv-TESTE-REAL",
+        },
+        telephony_id: "UwSkkkqf9b",
+        qualification: null,
+      },
+      hangupCause: { id: 131, text: "Recurring iOS voicemail", color: "#505050" },
+      webhookEvent: null,
+      qualificationList: { id: 40407, name: "Macro · Ativações", type: 1 },
+    };
+    const real = { "call-history-was-created": corpo };
+    expect(isTresCPayload(real)).toBe(true);
+    const r = lerEventoDoTresC(real);
+    expect(r?.evento).toBe("call-history-was-created");
+    expect(r?.chamadaId).toBe("6b19625ce43c25de010e7784");
+    expect(r?.identificador).toBe("cv-TESTE-REAL");
+    expect(r?.campanha).toBe("Macro · Tabatinga retomada");
+    expect(r?.causaDoDesligamento).toBe("Recurring iOS voicemail");
+    expect(r && categoriaDaTabulacao(r)).toBe("nao_atendeu");
+    for (const texto of ["No answer from user (user alerted)", "Unallocated (unassigned) number", "Outgoing calls barred"]) {
+      const x = lerEventoDoTresC({ "call-history-was-created": { ...corpo, hangupCause: { id: 1, text: texto } } });
+      expect(x && categoriaDaTabulacao(x)).toBe("nao_atendeu");
+    }
+  });
+
   it("corpo de formulário não é do 3C", () => {
     expect(isTresCPayload({ nome: "Maria", telefone: "11999990000" })).toBe(false);
     expect(isTresCPayload({ call: { id: 1 } })).toBe(false);
