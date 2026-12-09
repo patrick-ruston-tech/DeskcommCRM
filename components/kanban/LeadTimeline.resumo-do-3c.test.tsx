@@ -59,7 +59,7 @@ describe("LeadTimeline · resumo da ligação do 3C", () => {
 
   it("PILOTO: no meio de uma linha do tempo longa, o resumo não fica escondido num bloco de dia", () => {
     const { container } = render(
-      <LeadTimeline itens={longa(PILOTO_RESUMO_3C[0], resumoLongo)} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
+      <LeadTimeline itens={longa(PILOTO_RESUMO_3C[0] ?? "", resumoLongo)} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
     );
     expect(container.querySelector("[data-resumo-da-ligacao]")?.textContent).toBe(resumoLongo);
   });
