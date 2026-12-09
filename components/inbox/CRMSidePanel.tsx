@@ -1,6 +1,7 @@
 "use client";
 
 import { BotaoMarcarSemInteresse } from "@/components/contacts/BotaoMarcarSemInteresse";
+import { ResumoDaLigacao3C } from "@/components/leads/ResumoDaLigacao3C";
 import { CartaoDaCarteira } from "@/components/contacts/CartaoDaCarteira";
 import { RoteirosDoContato } from "@/components/contacts/RoteirosDoContato";
 import { AcervoSearch } from "./AcervoSearch";
@@ -1746,6 +1747,8 @@ export function CRMSidePanel({
                     {t(activityLabel(a.type))}
                   </div>
                   {a.reason && <div className="mt-0.5 truncate text-muted-foreground">{t(a.reason)}</div>}
+                  {/* Resumo da ligação do 3C (fork): mora no payload; o reason só tem o título. */}
+                  <ResumoDaLigacao3C payload={a.payload} />
                   <div className="text-muted-foreground">
                     {a.performed_by_name ?? t(actorLabel(a.actor_kind))} · {shortDate(a.performed_at, localeDaData)}
                   </div>

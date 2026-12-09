@@ -40,6 +40,22 @@ describe("LeadTimeline · resumo da ligação do 3C", () => {
     expect(screen.getByText(/\[3C chamada-777\]/)).toBeTruthy();
   });
 
+  it("no meio de uma linha do tempo longa, o resumo não fica escondido num bloco de dia", () => {
+    const outros = Array.from({ length: 30 }, (_, i) => ({
+      ...item({}),
+      id: `atv-x${i}`,
+      source_module: "crm",
+      type: "lead_edited",
+      reason: `edição ${i}`,
+      performed_at: new Date(Date.parse("2026-12-08T15:00:00.000Z") - (i + 1) * 3_600_000).toISOString(),
+    })) as TimelineItemView[];
+    const resumo = "Interesse: apartamento no litoral.\nPróximo passo: enviar tabela.";
+    const { container } = render(
+      <LeadTimeline itens={[item({ resumo_da_ligacao: resumo }), ...outros]} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
+    );
+    expect(container.querySelector("[data-resumo-da-ligacao]")?.textContent).toBe(resumo);
+  });
+
   it("depois da redação de LGPD (payload redigido), o resumo some", () => {
     const { container } = render(
       <LeadTimeline itens={[item({ redacted: true })]} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
