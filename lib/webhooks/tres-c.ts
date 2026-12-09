@@ -63,9 +63,17 @@ function primeiro(...vs: unknown[]): string | null {
   return null;
 }
 
-/** Os envelopes conhecidos: o corpo pode vir cru, em `data`, em `body` ou em `body.data`. */
+/**
+ * Os envelopes conhecidos: o corpo pode vir cru, em `data`, em `body` ou em `body.data`.
+ * O webhook real do 3C (09/12) manda o corpo DENTRO de uma chave com o nome do evento:
+ * `{"call-history-was-created": {callHistory, hangupCause, qualificationList, ...}}`.
+ */
 function envelopes(payload: Obj): Obj[] {
   const lista: Obj[] = [payload];
+  for (const nome of [EVENTO_HISTORICO, EVENTO_CONECTOU]) {
+    const porNome = obj(payload[nome]);
+    if (porNome) lista.push(porNome);
+  }
   const body = obj(payload.body);
   const data = obj(payload.data);
   if (data) lista.push(data);
@@ -78,6 +86,7 @@ function envelopes(payload: Obj): Obj[] {
 }
 
 function nomeDoEvento(payload: Obj): string | null {
+  for (const nome of [EVENTO_HISTORICO, EVENTO_CONECTOU]) if (obj(payload[nome])) return nome;
   for (const e of envelopes(payload)) {
     const n = primeiro(e.event, e.event_name, e.eventName, e.webhook_event, e.type);
     if (n && /^call-(was-connected|history-was-created)$/.test(n)) return n;
@@ -89,6 +98,16 @@ function historicoDe(payload: Obj): Obj | null {
   for (const e of envelopes(payload)) {
     const h = obj(e.callHistory) ?? obj(e.call_history);
     if (h) return h;
+  }
+  return null;
+}
+
+/** Texto da causa do desligamento (`hangupCause.text`, irmão do `callHistory` no evento real). */
+function causaEmTextoDe(payload: Obj): string | null {
+  for (const e of envelopes(payload)) {
+    const c = obj(e.hangupCause) ?? obj(e.hangup_cause);
+    const t = c ? primeiro(c.text, c.name) : null;
+    if (t) return t;
   }
   return null;
 }
@@ -144,6 +163,8 @@ export interface EventoLidoDoTresC {
   causaDoDesligamento: string | null;
   agente: string | null;
   campanha: string | null;
+  /** Id da campanha no 3C (o filtro da fonte aceita id ou nome). */
+  campanhaId: string | null;
   /** Data de retorno ou de visita, quando a tabulação a traz. ISO ou "AAAA-MM-DD". */
   dataInformada: string | null;
   /**
@@ -205,9 +226,10 @@ export function lerEventoDoTresC(payload: unknown): EventoLidoDoTresC | null {
     telefone: telefoneCru ? normalizePhoneBR(telefoneCru) : null,
     qualificacao,
     statusId: primeiro(base.status_id, base.status),
-    causaDoDesligamento: primeiro(base.hangup_cause, base.hangupCause),
+    causaDoDesligamento: primeiro(causaEmTextoDe(p), base.hangup_cause, base.hangupCause),
     agente: primeiro(agente?.name, agente?.id, base.agent_name, base.agent_id),
     campanha: primeiro(campanha?.name, campanha?.id, base.campaign_name, base.campaign_id),
+    campanhaId: primeiro(campanha?.id, base.campaign_id),
     dataInformada: primeiro(
       q?.schedule,
       q?.scheduled_to,
@@ -309,7 +331,7 @@ const REGRAS: ReadonlyArray<readonly [RegExp, CategoriaDaTabulacao]> = [
  * números de `status_id` não estão publicados; usa-se a causa do desligamento
  * e palavras do próprio status.
  */
-const STATUS_SEM_CONEXAO = /not.?answer|no.?answer|busy|failed|abandon|\bamd\b|voicemail|cancel|nao atend|ocupado|caixa/;
+const STATUS_SEM_CONEXAO = /not.?answer|no.?answer|busy|failed|abandon|\bamd\b|voicemail|cancel|nao atend|ocupado|caixa|unallocated|unassigned|barred|rejected|unavailable/;
 
 export function categoriaDaTabulacao(lido: Pick<EventoLidoDoTresC, "qualificacao" | "statusId" | "causaDoDesligamento">): CategoriaDaTabulacao {
   const nome = lido.qualificacao.nome ? normalizarRotulo(lido.qualificacao.nome) : "";
@@ -320,6 +342,24 @@ export function categoriaDaTabulacao(lido: Pick<EventoLidoDoTresC, "qualificacao
   const status = normalizarRotulo(`${lido.statusId ?? ""} ${lido.causaDoDesligamento ?? ""}`);
   if (status && STATUS_SEM_CONEXAO.test(status)) return "nao_atendeu";
   return "nao_mapeada";
+}
+
+/**
+ * Filtro de campanha da fonte (`field_map.campanhas`, id ou nome). O webhook do
+ * 3C é da EMPRESA inteira: sem este filtro, ligações de outras campanhas
+ * casariam pelo telefone com negócios desta fonte. Lista vazia ou ausente = sem filtro.
+ */
+export function campanhasDoFieldMap(fieldMap: unknown): string[] | null {
+  const lista = obj(fieldMap)?.campanhas;
+  if (!Array.isArray(lista)) return null;
+  const limpas = lista.map((c) => texto(c)).filter((c): c is string => !!c);
+  return limpas.length > 0 ? limpas : null;
+}
+
+export function campanhaPermitida(lido: Pick<EventoLidoDoTresC, "campanha" | "campanhaId">, filtro: string[] | null): boolean {
+  if (!filtro || filtro.length === 0) return true;
+  const aceitas = new Set(filtro.map((c) => normalizarRotulo(c)));
+  return [lido.campanhaId, lido.campanha].some((v) => !!v && aceitas.has(normalizarRotulo(v)));
 }
 
 // ─── A tarefa ───────────────────────────────────────────────────────────────

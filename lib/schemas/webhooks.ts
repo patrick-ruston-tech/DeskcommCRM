@@ -831,6 +831,8 @@ export const createWebhookSourceSchema = z.object({
       name: z.array(z.string()).optional(),
       phone: z.array(z.string()).optional(),
       email: z.array(z.string()).optional(),
+      /** Fonte "3C": só estas campanhas (id ou nome) movem ou criam tarefa. */
+      campanhas: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
     })
     .optional(),
   form_fields: webhookFormFieldsSchema.optional(),

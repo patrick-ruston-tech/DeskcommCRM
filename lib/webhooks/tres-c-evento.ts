@@ -41,6 +41,7 @@ import {
   ETAPA_DA_CATEGORIA,
   EVENTO_CONECTOU,
   MOTIVO_DA_PERDA_DO_TRES_C,
+  campanhaPermitida,
   categoriaDaTabulacao,
   lerEventoDoTresC,
   marcadorDaChamada,
@@ -54,6 +55,8 @@ export interface FonteDoTresC {
   organization_id: string;
   name: string | null;
   default_pipeline_id: string | null;
+  /** `field_map.campanhas`: só estas campanhas (id ou nome) movem ou criam tarefa. */
+  campanhas?: string[] | null;
 }
 
 export interface EntradaDoTresC {
@@ -70,6 +73,7 @@ export interface EntradaDoTresC {
 
 export type DesfechoDoTresC =
   | "formato_nao_reconhecido"
+  | "campanha_fora_do_filtro"
   | "sem_id_da_chamada"
   | "duplicado"
   | "conexao_registrada"
@@ -235,6 +239,33 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
       requestId,
     });
     return { status: 200, desfecho: "formato_nao_reconhecido" };
+  }
+
+  // Campanha fora do filtro da fonte: só log, sem buscar negócio (nem por telefone).
+  if (!campanhaPermitida(lido, fonte.campanhas ?? null)) {
+    await admin.from("webhook_events_log").insert({
+      organization_id: orgId,
+      provider: "generic",
+      webhook_path_token: e.token,
+      http_method: "POST",
+      headers: e.headers,
+      raw_body: e.rawBody,
+      payload_parsed: e.payload,
+      signature_header: null,
+      valid_signature: true,
+      event_type: "3c.campanha_fora_do_filtro",
+      external_id: null,
+      status: "processed",
+      error_message: null,
+      attempts: 0,
+    });
+    logger.info("[webhooks.in.3c] campanha fora do filtro da fonte: só log", {
+      organizationId: orgId,
+      webhookSourceId: fonte.id,
+      campanha: lido.campanha,
+      requestId,
+    });
+    return { status: 200, desfecho: "campanha_fora_do_filtro" };
   }
 
   const externalId = lido.chamadaId ? `3c:${lido.evento}:${lido.chamadaId}`.slice(0, 255) : null;
