@@ -163,6 +163,8 @@ export interface EventoLidoDoTresC {
   causaDoDesligamento: string | null;
   agente: string | null;
   campanha: string | null;
+  /** Id da campanha no 3C (o filtro da fonte aceita id ou nome). */
+  campanhaId: string | null;
   /** Data de retorno ou de visita, quando a tabulação a traz. ISO ou "AAAA-MM-DD". */
   dataInformada: string | null;
   /**
@@ -227,6 +229,7 @@ export function lerEventoDoTresC(payload: unknown): EventoLidoDoTresC | null {
     causaDoDesligamento: primeiro(causaEmTextoDe(p), base.hangup_cause, base.hangupCause),
     agente: primeiro(agente?.name, agente?.id, base.agent_name, base.agent_id),
     campanha: primeiro(campanha?.name, campanha?.id, base.campaign_name, base.campaign_id),
+    campanhaId: primeiro(campanha?.id, base.campaign_id),
     dataInformada: primeiro(
       q?.schedule,
       q?.scheduled_to,
@@ -339,6 +342,24 @@ export function categoriaDaTabulacao(lido: Pick<EventoLidoDoTresC, "qualificacao
   const status = normalizarRotulo(`${lido.statusId ?? ""} ${lido.causaDoDesligamento ?? ""}`);
   if (status && STATUS_SEM_CONEXAO.test(status)) return "nao_atendeu";
   return "nao_mapeada";
+}
+
+/**
+ * Filtro de campanha da fonte (`field_map.campanhas`, id ou nome). O webhook do
+ * 3C é da EMPRESA inteira: sem este filtro, ligações de outras campanhas
+ * casariam pelo telefone com negócios desta fonte. Lista vazia ou ausente = sem filtro.
+ */
+export function campanhasDoFieldMap(fieldMap: unknown): string[] | null {
+  const lista = obj(fieldMap)?.campanhas;
+  if (!Array.isArray(lista)) return null;
+  const limpas = lista.map((c) => texto(c)).filter((c): c is string => !!c);
+  return limpas.length > 0 ? limpas : null;
+}
+
+export function campanhaPermitida(lido: Pick<EventoLidoDoTresC, "campanha" | "campanhaId">, filtro: string[] | null): boolean {
+  if (!filtro || filtro.length === 0) return true;
+  const aceitas = new Set(filtro.map((c) => normalizarRotulo(c)));
+  return [lido.campanhaId, lido.campanha].some((v) => !!v && aceitas.has(normalizarRotulo(v)));
 }
 
 // ─── A tarefa ───────────────────────────────────────────────────────────────

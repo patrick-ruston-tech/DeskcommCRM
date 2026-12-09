@@ -250,6 +250,32 @@ describe("fonte 3C · Tabatinga", () => {
     expect(h.criarTarefa).not.toHaveBeenCalled();
   });
 
+  it("filtro de campanha: outra campanha fica só no log, sem buscar negócio nem por telefone", async () => {
+    m.fonte = { ...FONTE, field_map: { campanhas: ["348218", "Macro · Tabatinga retomada"] } };
+    const res = await enviar(historico("Atendeu", { agent: { id: 7, name: "Lucas Ribeiro" }, campaign: { id: 999, name: "Outra campanha" } }));
+    expect(((await res.json()) as { data: { desfecho: string } }).data.desfecho).toBe("campanha_fora_do_filtro");
+    expect(h.moverLead).not.toHaveBeenCalled();
+    expect(h.criarTarefa).not.toHaveBeenCalled();
+    expect(h.banco.cadeias.some((c) => c.tabela === "crm_leads")).toBe(false);
+    const logs = insercoes("webhook_events_log");
+    expect(logs).toHaveLength(1);
+    expect((logs[0]!.passos[0]!.args[0] as Record<string, unknown>).event_type).toBe("3c.campanha_fora_do_filtro");
+  });
+
+  it("filtro de campanha: a campanha da fonte (por nome ou id) segue o fluxo normal", async () => {
+    m.fonte = { ...FONTE, field_map: { campanhas: ["macro · tabatinga retomada"] } };
+    const res = await enviar(historico("Atendeu", { campaign: { id: 348218, name: "Macro · Tabatinga retomada" } }));
+    expect(((await res.json()) as { data: { desfecho: string } }).data.desfecho).toBe("processado");
+    expect(h.moverLead).toHaveBeenCalledTimes(1);
+    expect(h.criarTarefa).toHaveBeenCalledTimes(1);
+  });
+
+  it("filtro de campanha por id: 348218 casa com campaign.id numérico", async () => {
+    m.fonte = { ...FONTE, field_map: { campanhas: ["348218"] } };
+    const res = await enviar(historico("Atendeu", { campaign: { id: 348218, name: "Macro · Tabatinga retomada" } }));
+    expect(((await res.json()) as { data: { desfecho: string } }).data.desfecho).toBe("processado");
+  });
+
   it("fonte 3C com corpo de formulário: só log, nunca lead", async () => {
     const res = await enviar({ nome: "Maria", telefone: "11999990000" });
     expect(((await res.json()) as { data: { desfecho: string } }).data.desfecho).toBe("formato_nao_reconhecido");

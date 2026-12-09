@@ -39,7 +39,7 @@ import {
   type RdStationMapped,
 } from "@/lib/webhooks/rdstation";
 import { isElementorPayload, mapElementorPayload, type ElementorMapped } from "@/lib/webhooks/elementor";
-import { fonteDoTresC } from "@/lib/webhooks/tres-c";
+import { campanhasDoFieldMap, fonteDoTresC } from "@/lib/webhooks/tres-c";
 import { tratarEventoDoTresC } from "@/lib/webhooks/tres-c-evento";
 import {
   motivoDaRecusaDaCriacao,
@@ -282,6 +282,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
         organization_id: source.organization_id as string,
         name: (source.name as string | null) ?? null,
         default_pipeline_id: (source.default_pipeline_id as string | null) ?? null,
+        campanhas: campanhasDoFieldMap(source.field_map),
       },
       payload,
       rawBody,
