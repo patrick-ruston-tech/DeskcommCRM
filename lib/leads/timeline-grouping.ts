@@ -1,3 +1,4 @@
+import { noPilotoDoResumo3C } from "@/lib/leads/piloto-resumo-3c";
 import type { TimelineItemView } from "@/lib/types/contacts";
 
 /**
@@ -45,6 +46,22 @@ const NUNCA_COLAPSA = new Set([
   "followup_snoozed",
   "followup_step_skipped",
 ]);
+
+/**
+ * O resumo da ligação do 3C (fork) também nunca colapsa: é o relato da conversa
+ * que a SDR precisa ler ao abrir o card, e dentro de um bloco de dia ele ficava
+ * atrás de um clique, com só o título à vista.
+ */
+function nuncaColapsa(item: TimelineItemView): boolean {
+  if (NUNCA_COLAPSA.has(item.type)) return true;
+  const r = (item.payload as Record<string, unknown> | null | undefined)?.resumo_da_ligacao;
+  return (
+    item.source_module === "tres_c_transcricao" &&
+    typeof r === "string" &&
+    r.trim() !== "" &&
+    noPilotoDoResumo3C([item.lead_id, item.contact_id])
+  );
+}
 
 /** Janela do agrupamento. O contrato fala em "mesmo minuto". */
 const JANELA_MS = 60_000;
@@ -164,7 +181,7 @@ function agrupaPorDia(
   const porDia = new Map<string, BlocoDaTimeline & { tipo: "dia" }>();
   for (const item of itens) {
     const aoVivo = chegouAoVivo.has(item.id);
-    if (aoVivo || NUNCA_COLAPSA.has(item.type)) {
+    if (aoVivo || nuncaColapsa(item)) {
       blocos.push({ tipo: "item", item, aoVivo });
       continue;
     }
@@ -190,7 +207,7 @@ function agrupaFino(
 
   for (const item of itens) {
     const aoVivo = chegouAoVivo.has(item.id);
-    const isolado = aoVivo || NUNCA_COLAPSA.has(item.type);
+    const isolado = aoVivo || nuncaColapsa(item);
 
     if (isolado) {
       blocos.push({ tipo: "item", item, aoVivo });

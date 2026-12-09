@@ -23509,6 +23509,7 @@ export const DICIONARIO: Traducoes = {
   "Ordem:": { es: "Orden:" },
   "Esperando há mais tempo": { es: "Esperando hace más tiempo" },
   "Anotações do cliente": { es: "Notas del cliente" },
+  "ver transcrição completa": { es: "ver transcripción completa" },
   "Editar anotação": { es: "Editar nota" },
   "Anotação salva.": { es: "Nota guardada." },
   "Adicionar anotação": { es: "Agregar nota" },

@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { LeadTimeline } from "@/components/kanban/LeadTimeline";
+import { PILOTO_RESUMO_3C } from "@/lib/leads/piloto-resumo-3c";
 import type { TimelineItemView } from "@/lib/types/contacts";
 
 /**
@@ -28,6 +29,20 @@ function item(payload: Record<string, unknown>): TimelineItemView {
   } as TimelineItemView;
 }
 
+function longa(leadId: string, resumo: string): TimelineItemView[] {
+  const outros = Array.from({ length: 30 }, (_, i) => ({
+    ...item({}),
+    lead_id: leadId,
+    contact_id: null,
+    id: `atv-x${i}`,
+    source_module: "crm",
+    type: "lead_edited",
+    reason: `edição ${i}`,
+    performed_at: new Date(Date.parse("2026-12-08T15:00:00.000Z") - (i + 1) * 3_600_000).toISOString(),
+  })) as TimelineItemView[];
+  return [{ ...item({ resumo_da_ligacao: resumo }), lead_id: leadId, contact_id: null }, ...outros];
+}
+
 describe("LeadTimeline · resumo da ligação do 3C", () => {
   it("mostra o resumo com as quebras de linha", () => {
     const resumo = "Interesse: conhecer o decorado.\nPróximo passo: visita no sábado às 10h.";
@@ -38,6 +53,22 @@ describe("LeadTimeline · resumo da ligação do 3C", () => {
     expect(bloco?.textContent).toBe(resumo);
     expect(bloco?.className).toContain("whitespace-pre-line");
     expect(screen.getByText(/\[3C chamada-777\]/)).toBeTruthy();
+  });
+
+  const resumoLongo = "Interesse: apartamento no litoral.\nPróximo passo: enviar tabela.";
+
+  it("PILOTO: no meio de uma linha do tempo longa, o resumo não fica escondido num bloco de dia", () => {
+    const { container } = render(
+      <LeadTimeline itens={longa(PILOTO_RESUMO_3C[0] ?? "", resumoLongo)} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
+    );
+    expect(container.querySelector("[data-resumo-da-ligacao]")?.textContent).toBe(resumoLongo);
+  });
+
+  it("FORA do piloto: o agrupamento fica como antes (o resumo entra no bloco do dia)", () => {
+    const { container } = render(
+      <LeadTimeline itens={longa("lead-fora-do-piloto", resumoLongo)} chegouAoVivo={new Set()} isLoading={false} isError={false} />,
+    );
+    expect(container.querySelector("[data-resumo-da-ligacao]")).toBeNull();
   });
 
   it("depois da redação de LGPD (payload redigido), o resumo some", () => {
