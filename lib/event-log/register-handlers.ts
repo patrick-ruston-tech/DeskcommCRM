@@ -41,6 +41,7 @@ import { avisoDeAgendamentoNoWhatsAppHandler } from "@/lib/agenda/aviso-de-agend
 import { cobrancaSinalHandler } from "@/lib/cobranca/sinal.handler";
 import { reenvioDesaceleradoHandler } from "@/lib/messaging/reenvio-desacelerado.handler";
 import { registerHandler } from "@/lib/event-log/dispatcher";
+import { tresCTranscricaoHandler } from "@/lib/webhooks/tres-c-transcricao.handler";
 
 let _registered = false;
 
@@ -103,6 +104,9 @@ export function ensureHandlersRegistered(): void {
   // A cobrança do revendedor: relê o provedor (rede de terceiro) e só então
   // escreve. Consome um evento só dela, então a posição não atrasa ninguém.
   registerHandler(cobrancaSinalHandler);
+  // Transcrição e resumo da ligação do 3C (fork): sai por rede de terceiro (3C
+  // e OpenAI) e consome um evento só dela, então a posição não atrasa ninguém.
+  registerHandler(tresCTranscricaoHandler);
   // Penúltimo, pelo MESMO critério do último: o aviso ao suporte sai por rede de
   // terceiro (o transporte de WhatsApp) e nunca pode atrasar quem escreve no
   // banco — inclusive o `followupGatilhoCasoHandler`, que consome o MESMO evento

@@ -146,6 +146,15 @@ export interface EventoLidoDoTresC {
   campanha: string | null;
   /** Data de retorno ou de visita, quando a tabulação a traz. ISO ou "AAAA-MM-DD". */
   dataInformada: string | null;
+  /**
+   * Endereço da gravação da conversa com o agente, quando o evento o traz. A
+   * Biblioteca de Dados do 3C documenta `recording` como URL da API
+   * (`https://<empresa>.3c.plus/api/v1/calls/<id>/recording`); `recording_url`
+   * e `recordings[]` são lidos por tolerância. NUNCA vai para log.
+   */
+  gravacao: string | null;
+  /** `recorded` do 3C: `false` = a ligação não foi gravada (configuração da empresa). */
+  gravada: boolean | null;
 }
 
 /**
@@ -208,7 +217,21 @@ export function lerEventoDoTresC(payload: unknown): EventoLidoDoTresC | null {
       base.callback_date,
       base.return_date,
     ),
+    gravacao: urlDaGravacao(base),
+    gravada: typeof base.recorded === "boolean" ? base.recorded : null,
   };
+}
+
+function urlDaGravacao(base: Obj): string | null {
+  const candidatos: unknown[] = [base.recording, base.recording_url, base.recordingUrl];
+  if (Array.isArray(base.recordings)) {
+    for (const r of base.recordings) candidatos.push(typeof r === "string" ? r : obj(r)?.url);
+  }
+  for (const c of candidatos) {
+    const t = texto(c);
+    if (t && /^https:\/\//i.test(t)) return t;
+  }
+  return null;
 }
 
 // ─── A decisão por tabulação ────────────────────────────────────────────────

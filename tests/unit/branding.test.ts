@@ -873,6 +873,12 @@ const HOSTS_DECLARADOS: Record<string, EntradaDeHost> = {
     motivo:
       "é o serviço da conta ChatGPT que o operador abre para conectar a assinatura. O produto não faz requests para este host; a consulta do catálogo e a inferência SIWC usam a API pública oficial em api.openai.com.",
   },
+  // ── Fonte "3C" (transcrição das ligações): a API do discador 3C Plus ──
+  "3c.fluxoti.com": {
+    categoria: "FORNECEDOR",
+    motivo:
+      "domínio da API do discador 3C Plus (empresas antigas): a transcrição baixa a gravação da ligação por ele, só quando a fonte 3C tem a chave ligada e o token da empresa.",
+  },
   // ── Módulo opcional `amigo` (#4227): a API do sistema de clínicas ──
   "amigobot-api.amigoapp.com.br": {
     categoria: "FORNECEDOR",

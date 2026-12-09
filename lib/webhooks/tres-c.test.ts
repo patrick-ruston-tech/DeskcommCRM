@@ -172,3 +172,20 @@ describe("tarefaDaCategoria", () => {
     }
   });
 });
+
+describe("gravação no evento", () => {
+  it("lê `recording` (URL da API do 3C) e `recorded`", () => {
+    const l = lerEventoDoTresC(
+      historico("Atendeu", { recording: "https://macro.3c.plus/api/v1/calls/abc123/recording", recorded: true }),
+    )!;
+    expect(l.gravacao).toBe("https://macro.3c.plus/api/v1/calls/abc123/recording");
+    expect(l.gravada).toBe(true);
+  });
+
+  it("tolera `recording_url` e `recordings[]`; ignora o que não é https", () => {
+    expect(lerEventoDoTresC(historico("Atendeu", { recording_url: "https://x.3c.plus/r.mp3" }))!.gravacao).toBe("https://x.3c.plus/r.mp3");
+    expect(lerEventoDoTresC(historico("Atendeu", { recordings: [{ url: "https://x.3c.plus/a.mp3" }] }))!.gravacao).toBe("https://x.3c.plus/a.mp3");
+    expect(lerEventoDoTresC(historico("Atendeu", { recording: "2023/06/29/arquivo" }))!.gravacao).toBeNull();
+    expect(lerEventoDoTresC(historico("Atendeu"))!.gravada).toBeNull();
+  });
+});

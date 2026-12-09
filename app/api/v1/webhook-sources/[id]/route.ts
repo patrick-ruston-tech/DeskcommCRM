@@ -90,7 +90,14 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
     parsed.data.meta_page_id !== undefined ||
     parsed.data.meta_page_token !== undefined ||
     parsed.data.meta_lead_retrieval !== undefined;
-  if (tocaCredencialDaPagina) {
+  // Fonte do 3C (fork): ligar a transcrição gasta IA da organização, e o token
+  // da API do 3C é credencial. Mesmo portão de admin, mesmo escritor de servidor
+  // (gatilho `trg_fonte_do_3c_so_pelo_servidor`, migration 8002).
+  const tocaTranscricaoDo3C =
+    parsed.data.transcribe_calls !== undefined ||
+    parsed.data.tres_c_api_token !== undefined ||
+    parsed.data.tres_c_api_base_url !== undefined;
+  if (tocaCredencialDaPagina || tocaTranscricaoDo3C) {
     const authzAdmin = await requireRole("admin", { requestId, resource: "webhook_sources" });
     if (!authzAdmin.ok) return authzAdmin.response;
   }
@@ -116,7 +123,12 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
   // texto claro, entra como `meta_page_token_encrypted` pela mesma RPC, e nunca
   // chega ao UPDATE com o nome do campo do input — um `...restPatch` inocente
   // tentaria gravar uma coluna que não existe.
-  const { secret: patchedSecret, meta_page_token: patchedPageToken, ...restPatch } = parsed.data;
+  const {
+    secret: patchedSecret,
+    meta_page_token: patchedPageToken,
+    tres_c_api_token: patchedTresCToken,
+    ...restPatch
+  } = parsed.data;
 
   // A BUSCA NÃO LIGA SEM TOKEN. A opção promete buscar as respostas; sem
   // credencial ela só produziria um `sem_token_da_pagina` por lead. A régua olha
@@ -236,11 +248,31 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
     }
   }
 
+  // O token da API do 3C, pela mesma cifra e com a mesma recusa.
+  if (patchedTresCToken !== undefined) {
+    if (patchedTresCToken === null) {
+      patch.tres_c_api_token_encrypted = null;
+    } else {
+      const enc = await encryptWebhookSecret(createAdminClient(), patchedTresCToken);
+      if (enc === null) {
+        return fail(
+          "encryption_unavailable",
+          t(
+            "Não foi possível guardar o token do 3C com segurança: a chave de cifra desta instalação não está ativa. Quem administra o servidor resolve rodando o update.sh, que gera e ativa a chave.",
+          ),
+          422,
+          { requestId },
+        );
+      }
+      patch.tres_c_api_token_encrypted = enc;
+    }
+  }
+
   // A página, o token e a busca só mudam pelo cliente do SERVIDOR: o gatilho
   // `trg_fonte_do_lead_ads_so_pelo_servidor` (migration 9320) recusa essas três
   // colunas pela sessão, para que a conferência acima não se contorne pelo
   // PostgREST. O filtro de organização abaixo é o da sessão já resolvida.
-  const escritor = tocaCredencialDaPagina ? createAdminClient() : supabase;
+  const escritor = tocaCredencialDaPagina || tocaTranscricaoDo3C ? createAdminClient() : supabase;
   const { data: updated, error: updErr } = await escritor
     .from("webhook_sources")
     .update(patch)
@@ -278,6 +310,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       ...restPatch,
       ...(patchedSecret !== undefined ? { secret_changed: true } : {}),
       ...(patchedPageToken !== undefined ? { meta_page_token_changed: true } : {}),
+      ...(patchedTresCToken !== undefined ? { tres_c_api_token_changed: true } : {}),
     },
   });
 
@@ -286,6 +319,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
   const {
     secret_encrypted: encAfter,
     meta_page_token_encrypted: pageTokenAfter,
+    tres_c_api_token_encrypted: tresCTokenAfter,
     ...updatedPublic
   } = updated as Record<string, unknown>;
   return ok(
@@ -293,6 +327,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       ...updatedPublic,
       has_secret: encAfter !== null,
       has_meta_page_token: pageTokenAfter !== null && pageTokenAfter !== undefined,
+      has_tres_c_api_token: tresCTokenAfter !== null && tresCTokenAfter !== undefined,
     },
     { requestId },
   );

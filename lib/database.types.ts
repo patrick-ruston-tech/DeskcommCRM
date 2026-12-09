@@ -14796,6 +14796,9 @@ export type Database = {
           redirect_to: string | null;
           reuse_open_lead_on_capture: boolean;
           secret_encrypted: string | null;
+          transcribe_calls: boolean;
+          tres_c_api_base_url: string | null;
+          tres_c_api_token_encrypted: string | null;
           update_existing_lead_on_capture: boolean;
           updated_at: string;
         };
@@ -14820,6 +14823,9 @@ export type Database = {
           redirect_to?: string | null;
           reuse_open_lead_on_capture?: boolean;
           secret_encrypted?: string | null;
+          transcribe_calls?: boolean;
+          tres_c_api_base_url?: string | null;
+          tres_c_api_token_encrypted?: string | null;
           update_existing_lead_on_capture?: boolean;
           updated_at?: string;
         };
@@ -14843,6 +14849,9 @@ export type Database = {
           redirect_to?: string | null;
           reuse_open_lead_on_capture?: boolean;
           secret_encrypted?: string | null;
+          transcribe_calls?: boolean;
+          tres_c_api_base_url?: string | null;
+          tres_c_api_token_encrypted?: string | null;
           update_existing_lead_on_capture?: boolean;
           updated_at?: string;
         };

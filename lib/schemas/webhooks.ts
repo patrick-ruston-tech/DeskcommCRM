@@ -901,6 +901,20 @@ export const updateWebhookSourceSchema = createWebhookSourceSchema.partial().ext
    * é recusado na rota do PATCH — a opção não promete o que não pode cumprir.
    */
   meta_lead_retrieval: z.boolean().optional(),
+  /**
+   * Fonte do 3C (fork, migration 8002): transcrever e resumir as ligações
+   * conectadas no card. DESLIGADA por padrão; ligar gasta IA da organização,
+   * então a rota exige admin (como as credenciais da página da Meta).
+   */
+  transcribe_calls: z.boolean().optional(),
+  /** Token da API do 3C, em texto claro só nesta entrada; cifrado antes da coluna. `null` remove. */
+  tres_c_api_token: z.string().min(8).max(500).nullish(),
+  /** Base da API do 3C da empresa (`https://<empresa>.3c.plus`). `null` remove. */
+  tres_c_api_base_url: z
+    .string()
+    .url()
+    .regex(/^https:\/\/([a-z0-9-]+\.)*(3c\.plus|3c\.fluxoti\.com)(\/api\/v1)?\/?$/i, "Use o endereço da API do 3C da empresa (https://<empresa>.3c.plus).")
+    .nullish(),
 });
 
 export const createAutomationRuleSchema = z
