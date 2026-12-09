@@ -1,3 +1,4 @@
+import { noPilotoDoResumo3C } from "@/lib/leads/piloto-resumo-3c";
 import type { TimelineItemView } from "@/lib/types/contacts";
 
 /**
@@ -54,7 +55,12 @@ const NUNCA_COLAPSA = new Set([
 function nuncaColapsa(item: TimelineItemView): boolean {
   if (NUNCA_COLAPSA.has(item.type)) return true;
   const r = (item.payload as Record<string, unknown> | null | undefined)?.resumo_da_ligacao;
-  return item.source_module === "tres_c_transcricao" && typeof r === "string" && r.trim() !== "";
+  return (
+    item.source_module === "tres_c_transcricao" &&
+    typeof r === "string" &&
+    r.trim() !== "" &&
+    noPilotoDoResumo3C([item.lead_id, item.contact_id])
+  );
 }
 
 /** Janela do agrupamento. O contrato fala em "mesmo minuto". */
