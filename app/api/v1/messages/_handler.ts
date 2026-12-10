@@ -49,9 +49,19 @@ import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/arch
 import { canalDesativado } from "@/lib/channels/desativado";
 import { botoesDaDefinicao } from "@/lib/channels/botoes-da-definicao";
 import { conferirDefinicao } from "@/lib/channels/conferir-definicao";
+import { publicarSaida } from "@/lib/channels/webchat/saidas-ao-vivo";
 import { CHAVE_DOS_BOTOES_DO_MODELO } from "@/lib/messaging/botoes-do-modelo";
 import { CHAVE_DO_NOME_DA_INTEGRACAO } from "@/lib/messaging/nome-da-integracao";
+import {
+  CHAVE_DO_MODO_DE_ENVIO,
+  ConversaEncerradaNoCorteError,
+  MODO_DE_ENVIO_INSTITUCIONAL,
+  conversaEncerradaParaEnvioInstitucional,
+} from "@/lib/messaging/modo-de-envio";
 import { estadoDaJanela } from "@/lib/channels/janela";
+import { decidirLimiteDaRede, limitesDaRede } from "@/lib/channels/social/limites-da-rede";
+import { instanteDoBanco } from "@/lib/tempo/agora";
+import { contarRespostasNaJanela } from "@/lib/channels/social/respostas-na-janela";
 import {
   CHAVE_DO_NOME_NA_METADATA,
   nomeDeArquivoLimpo,
@@ -64,6 +74,7 @@ import {
   nomeDoDocumentoParaEnvio,
 } from "@/lib/messaging/media/nome-para-envio";
 import { semChavesDaDerivacao } from "@/lib/messaging/media/leitura-adiada";
+import { pedeTranscricaoDoAudioEnviado } from "@/lib/messaging/media/derivable";
 import {
   buildVcard,
   normalizePhoneForDisplay,
@@ -87,7 +98,11 @@ import { canalMarcaLidasPorMensagem } from "@/lib/channels/capabilities";
 import { mascararTextoRetido, perfisDoTextoRetido } from "@/lib/messaging/texto-retido";
 import { pedirReenvioDoDesacelerado, reenvioDesaceleradoAtende } from "@/lib/messaging/reenvio-desacelerado";
 import { esperaPedidaPeloCanal } from "@/lib/channels/erro-da-plataforma";
-import { CHAVE_DA_FALHA_DE_ENVIO, registroDaFalhaDeEnvio } from "@/lib/channels/falha-de-envio";
+import {
+  CHAVE_DA_FALHA_DE_ENVIO,
+  registroDaFalhaDeEnvio,
+  codigoDaFalhaDeEnvio,
+} from "@/lib/channels/falha-de-envio";
 import { aplicarAssinatura, configAssinatura, linhaDeAssinatura } from "@/lib/messaging/assinatura";
 import { nomeDoAgenteDeIA } from "@/lib/messaging/nome-do-agente-de-ia";
 import { nomeDoContato } from "@/lib/contacts/rotulo-do-contato";
@@ -95,6 +110,10 @@ import { nomesDosAtendentes } from "@/lib/users/nome-do-atendente";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enderecoDaUltimaRecebida } from "@/lib/channels/endereco-da-ultima-recebida";
 import type { Message } from "@/lib/types/messaging";
+import { jidsDeMencao, participanteDoJid } from "@/lib/grupos/mencao-no-envio";
+import { rotularParticipantes } from "@/lib/grupos/rotulos-de-participantes";
+import { CHAVE_DAS_MENCOES, textoComMencoesResolvidas } from "@/lib/messaging/mencoes-de-grupo";
+import type { RemetenteDeGrupo } from "@/lib/messaging/remetente-de-grupo";
 
 type SB = SupabaseClient;
 
@@ -379,12 +398,19 @@ export interface ListMessagesResult {
   has_more: boolean;
 }
 
-export async function listMessagesHandler(
-  supabase: SB,
-  ctx: HandlerCtx,
-  conversationId: string,
-  q: ListMessagesQuery,
-): Promise<ListMessagesResult> {
+function conversaNaoEncontrada(ctx: HandlerCtx): ApiError {
+  return new ApiError(
+    404,
+    "not_found",
+    undefined,
+    ctx.requestId,
+    traduzir("Conversa não encontrada.", ctx.idioma ?? "pt-BR"),
+  );
+}
+
+async function conferirConversaDoHistorico(
+  supabase: SB, ctx: HandlerCtx, conversationId: string, confirmarConversa: boolean,
+) {
   // Pessoal não é alcançável pelo histórico de QUEM NÃO É DONO (spec 21, etapa
   // 7): a conversa sumiu da lista e o link direto dá 404, então o histórico
   // recusa junto — defesa em profundidade, com o mesmo 404 mudo para não
@@ -396,22 +422,31 @@ export async function listMessagesHandler(
   //
   // Duas consultas planas (sem embed, sem `maybeSingle`): o dublê do invariante
   // de paginação traduz a cadeia em SQL literal e só modela esses métodos.
-  const { data: donas } = await supabase
+  const { data: donas, error: erroDaConversa } = await supabase
     .from("conversations")
     .select("contact_id")
     .eq("id", conversationId)
     .eq("organization_id", ctx.organization_id)
     .limit(1);
+  if (confirmarConversa && erroDaConversa) {
+    throw new ApiError(500, "internal_error", undefined, ctx.requestId, erroDaConversa.message);
+  }
+  if (confirmarConversa && !donas?.length) {
+    throw conversaNaoEncontrada(ctx);
+  }
   const contatoId = ((donas ?? []) as Array<{ contact_id?: string | null }>)[0]?.contact_id ?? null;
   let contatoDaConversa: { is_personal?: boolean; personal_owner_user_id?: string | null } | null =
     null;
   if (contatoId) {
-    const { data: contato } = await supabase
+    const { data: contato, error: erroDoContato } = await supabase
       .from("contacts")
       .select("is_personal, personal_owner_user_id")
       .eq("id", contatoId)
       .eq("organization_id", ctx.organization_id)
       .limit(1);
+    if (confirmarConversa && erroDoContato) {
+      throw new ApiError(500, "internal_error", undefined, ctx.requestId, erroDoContato.message);
+    }
     contatoDaConversa =
       ((contato ?? []) as Array<{
         is_personal?: boolean;
@@ -419,14 +454,18 @@ export async function listMessagesHandler(
       }>)[0] ?? null;
   }
   if (!podeVerPessoal(ctx.actor, contatoDaConversa)) {
-    throw new ApiError(
-      404,
-      "not_found",
-      undefined,
-      ctx.requestId,
-      traduzir("Conversa não encontrada.", ctx.idioma ?? "pt-BR"),
-    );
+    throw conversaNaoEncontrada(ctx);
   }
+}
+
+export async function listMessagesHandler(
+  supabase: SB,
+  ctx: HandlerCtx,
+  conversationId: string,
+  q: ListMessagesQuery,
+  { confirmarConversa = false }: { confirmarConversa?: boolean } = {},
+): Promise<ListMessagesResult> {
+  await conferirConversaDoHistorico(supabase, ctx, conversationId, confirmarConversa);
 
   // A CONSULTA VAI DO MAIS NOVO PARA O MAIS VELHO — de propósito.
   //
@@ -491,6 +530,11 @@ export async function listMessagesHandler(
   }
 
   const rows = (data ?? []) as unknown as Message[];
+  // A RLS pode fechar o histórico depois da primeira leitura do pai. Uma
+  // página vazia só confirma acesso se a conversa continua legível.
+  if (confirmarConversa && rows.length === 0) {
+    await conferirConversaDoHistorico(supabase, ctx, conversationId, true);
+  }
   const hasMore = rows.length > q.limit;
   const page = hasMore ? rows.slice(0, q.limit) : rows;
 
@@ -601,7 +645,7 @@ export async function sendMessageHandler(
   // envio com 42703. Sem a coluna, nada está arquivado — e a consulta sem ela é a
   // consulta certa (ver lib/channels/archived).
   const convSelect = (comArchived: boolean) =>
-    `id, organization_id, contact_id, channel_session_id, is_group, group_chat_id, bot_silenced_until, assigned_to_user_id, assignee_kind, metadata, provider_conversation_id, last_inbound_at, contacts:contact_id(phone_number, wa_identity, wa_lid, social_identity, is_blocked, is_personal, personal_owner_user_id), channel_sessions:channel_session_id(${CHANNEL_SESSION_REF_COLUMNS}, status, metadata${comArchived ? `, ${ARCHIVED_AT}` : ""})`;
+    `id, organization_id, status, contact_id, channel_session_id, is_group, group_chat_id, bot_silenced_until, assigned_to_user_id, assignee_kind, metadata, provider_conversation_id, last_inbound_at, contacts:contact_id(phone_number, wa_identity, wa_lid, social_identity, is_blocked, is_personal, personal_owner_user_id), channel_sessions:channel_session_id(${CHANNEL_SESSION_REF_COLUMNS}, status, metadata${comArchived ? `, ${ARCHIVED_AT}` : ""})`;
   //
   // O filtro por `organization_id` NÃO é redundância com a RLS — é a única
   // proteção que existe na metade dos chamadores. Este handler é a porta de
@@ -639,18 +683,13 @@ export async function sendMessageHandler(
     throw new ApiError(500, "internal_error", undefined, ctx.requestId, convErr.message);
   }
   if (!conv) {
-    throw new ApiError(
-      404,
-      "not_found",
-      undefined,
-      ctx.requestId,
-      traduzir("Conversa não encontrada.", ctx.idioma ?? "pt-BR"),
-    );
+    throw conversaNaoEncontrada(ctx);
   }
 
   type Joined = {
     id: string;
     organization_id: string;
+    status?: string | null;
     contact_id: string;
     channel_session_id: string;
     is_group: boolean;
@@ -862,6 +901,58 @@ export async function sendMessageHandler(
     }
   }
 
+  // ─── O limite que a REDE impõe à resposta (A21, TikTok) ──────────────────
+  //
+  // O TikTok só deixa a empresa responder, dentro de 48 h da última mensagem do
+  // cliente e com no máximo 10 mensagens. A cadeia `before_send` aplica isto à IA
+  // (gate `limite_da_rede`); esta porta é a de QUEM DIGITA e de quem integra, e a
+  // régua é a MESMA função pura. Sem esta recusa a mensagem nasce `queued`, sai
+  // e volta `failed` com o erro cru do TikTok, que ninguém sabe ler.
+  //
+  // Rede sem limite próprio medido (todas as outras) não paga nada além de ler um
+  // campo que já veio na consulta da conversa. O autor `ia` é o agente por token:
+  // a reserva de 2 respostas é da equipe, e vale aqui também.
+  const redeDaSessao = c.channel_sessions?.metadata?.social_platform;
+  const limitesDaRedeSocial = limitesDaRede(typeof redeDaSessao === "string" ? redeDaSessao : null);
+  if (limitesDaRedeSocial !== null) {
+    // A mesma régua de transporte da cadeia da IA (`instanteDoBanco`): a borda é
+    // exatamente 48 h, e as duas portas leem a hora do banco do mesmo jeito.
+    const instanteDoCliente = instanteDoBanco(c.last_inbound_at);
+    const ultimaDoCliente = instanteDoCliente === null ? null : new Date(instanteDoCliente);
+    const respostas =
+      ultimaDoCliente === null
+        ? 0
+        : await contarRespostasNaJanela(supabase, {
+            organizationId: c.organization_id,
+            conversationId: c.id,
+            desde: ultimaDoCliente,
+          });
+    // `null` = a leitura falhou: o envio segue (fail-open), como na cadeia da IA.
+    if (respostas !== null) {
+      const veredito = decidirLimiteDaRede({
+        limites: limitesDaRedeSocial,
+        autor: ctx.actor.type === "ai_agent" ? "ia" : "equipe",
+        respostasNaJanela: respostas,
+        lastInboundAt: ultimaDoCliente,
+        now: new Date(),
+      });
+      if (!veredito.permitido) {
+        throw new ApiError(
+          422,
+          "limite_da_rede",
+          {
+            codigo: veredito.codigo,
+            rede: redeDaSessao,
+            ultima_mensagem_do_cliente: c.last_inbound_at,
+            respostas_na_janela: respostas,
+          },
+          ctx.requestId,
+          veredito.mensagem,
+        );
+      }
+    }
+  }
+
   if (
     input.media_storage_path &&
     !isMediaPathOwnedBy(input.media_storage_path, c.organization_id, c.id)
@@ -908,6 +999,16 @@ export async function sendMessageHandler(
   // ganha nome aqui: a identidade dele é o `slug` (`publisher/name`), que não é
   // o nome da linha do token, e o rótulo genérico "Integração" já diz o que o
   // `sent_via='system'` garante.
+  const pediuInstitucional =
+    input.dispatch_mode === MODO_DE_ENVIO_INSTITUCIONAL ||
+    ctx.dispatchMode === MODO_DE_ENVIO_INSTITUCIONAL;
+  const ehInstitucional =
+    pediuInstitucional &&
+    ctx.dispatchMode === MODO_DE_ENVIO_INSTITUCIONAL &&
+    ctx.actor.type === "api_token" &&
+    !input.on_behalf_of_user_id &&
+    !ctx.onBehalfOf;
+
   const nomeDaIntegracao =
     origemDoEmissor === "system" && ctx.actor.type === "api_token"
       ? await nomeDoTokenDeApi(supabase, ctx.organization_id, apiTokenIdDoActor(ctx.actor))
@@ -935,7 +1036,7 @@ export async function sendMessageHandler(
       ? await nomeDoAgenteDeIA(supabase, ctx.organization_id, idDoAgente)
       : null;
   let assinatura: string | null = null;
-  if (origemDoEmissor === "user" || origemDoEmissor === "ai") {
+  if (!ehInstitucional && (origemDoEmissor === "user" || origemDoEmissor === "ai")) {
     const { data: orgAssinatura } = await supabase
       .from("organizations")
       .select("settings")
@@ -1126,6 +1227,24 @@ export async function sendMessageHandler(
     citada = alvo as { id: string; external_id: string | null };
   }
 
+  // ─── A menção em grupo (#5879) ─────────────────────────────────────────────
+  //
+  // Só em GRUPO e só em TEXTO: é o único caminho do transporte que leva
+  // `mentions`, e fora dele a lista é ignorada — nunca motivo de recusa (a
+  // menção é enfeite, como a citação). JID malformado já foi barrado no schema;
+  // `jidsDeMencao` só tira repetição. O nome de cada um é resolvido AQUI, pela
+  // mesma régua da menção recebida (`rotularParticipantes`), para a bolha da
+  // enviada e a da recebida mostrarem o mesmo nome para a mesma pessoa.
+  const jidsMencionados = c.is_group && input.type === "text" ? jidsDeMencao(input.mentions) : [];
+  const mencoesDoEnvio: RemetenteDeGrupo[] =
+    jidsMencionados.length > 0
+      ? await rotularParticipantes(
+          supabase,
+          ctx.organization_id,
+          jidsMencionados.map(participanteDoJid).filter((m): m is RemetenteDeGrupo => m !== null),
+        )
+      : [];
+
   // ─── "Em nome de" (#1613): o CTX é a única porta ───────────────────────────
   //
   // O campo existe no input — quem o envia o declara —, mas gravar autoria é
@@ -1147,6 +1266,58 @@ export async function sendMessageHandler(
     );
   }
 
+  if (pediuInstitucional) {
+    if (ctx.actor.type === "ai_agent") {
+      throw new ApiError(
+        403,
+        "forbidden",
+        undefined,
+        ctx.requestId,
+        traduzir(
+          "Agentes de IA não podem enviar mensagens institucionais.",
+          ctx.idioma ?? "pt-BR",
+        ),
+      );
+    }
+    const emissorTokenApi = ctx.actor.type === "api_token";
+    if (ctx.dispatchMode !== MODO_DE_ENVIO_INSTITUCIONAL || !emissorTokenApi) {
+      throw new ApiError(
+        403,
+        "forbidden",
+        undefined,
+        ctx.requestId,
+        traduzir(
+          "Envio institucional exige o escopo messages:institutional.",
+          ctx.idioma ?? "pt-BR",
+        ),
+      );
+    }
+    if (input.on_behalf_of_user_id || ctx.onBehalfOf) {
+      throw new ApiError(
+        422,
+        "validation_failed",
+        undefined,
+        ctx.requestId,
+        traduzir(
+          "Mensagens institucionais não podem ser enviadas em nome de um atendente.",
+          ctx.idioma ?? "pt-BR",
+        ),
+      );
+    }
+    if (conversaEncerradaParaEnvioInstitucional(c.status)) {
+      throw new ApiError(
+        409,
+        "state_conflict",
+        c.status ? { conversation_status: c.status } : undefined,
+        ctx.requestId,
+        traduzir(
+          "Não é possível enviar mensagem institucional em conversa encerrada, resolvida ou arquivada.",
+          ctx.idioma ?? "pt-BR",
+        ),
+      );
+    }
+  }
+
   // Os BOTÕES que o modelo leva ao cliente, gravados na própria linha: o balão
   // mostra o que o cliente recebeu, e não faz join (`lib/messaging/botoes-do-modelo.ts`).
   // Lidos do espelho da definição — nunca do `metadata` de entrada, que é do
@@ -1156,6 +1327,13 @@ export async function sendMessageHandler(
     // O nome da integração é do SERVIDOR (#5160): um valor forjado no corpo não
     // pode sobreviver numa linha sem nome resolvido e virar assinatura na tela.
     [CHAVE_DO_NOME_DA_INTEGRACAO]: _nomeDaIntegracaoDoCliente,
+    // A classificação institucional também é carimbada só pelo servidor após
+    // validação do escopo `messages:institutional`: cliente HTTP não pode forjar.
+    [CHAVE_DO_MODO_DE_ENVIO]: _modoDeEnvioDoCliente,
+    // As menções são do SERVIDOR (#5879): gravadas a partir de `input.mentions`
+    // já validado. Uma lista forjada no `metadata` desenharia na bolha um nome
+    // que o WhatsApp nunca notificou.
+    [CHAVE_DAS_MENCOES]: _mencoesDoCliente,
     ...metadataDeEntrada
   } = input.metadata ?? {};
   // O nome que a PESSOA deu ao arquivo (#4457). O caminho no bucket nasce
@@ -1206,11 +1384,17 @@ export async function sendMessageHandler(
     ...(ctx.aiVoiceDerivedText
       ? { media_derived_text: ctx.aiVoiceDerivedText, media_derived_status: "ready" }
       : {}),
-    sent_via: origemDaMensagem(ctx.actor),
-    sent_by_user_id: ctx.actor.type === "user" ? ctx.actor.id : null,
+    // O áudio da equipe em GRUPO não vira texto, como o recebido em grupo
+    // (`media-persist-worker`): `skipped` é o desfecho terminal de quem desistiu
+    // de propósito, e é o que tira o "Transcrevendo…" do balão (#5585).
+    ...(c.is_group && input.type === "audio" && !ehInstitucional && origemDoEmissor === "user"
+      ? { media_derived_status: "skipped" }
+      : {}),
+    sent_via: ehInstitucional ? "system" : origemDoEmissor,
+    sent_by_user_id: ehInstitucional ? null : ctx.actor.type === "user" ? ctx.actor.id : null,
     // A PESSOA, não o token (#1613). Só chega aqui pelo ctx validado na rota
     // — ver a recusa acima —, e fica na coluna para consulta e auditoria.
-    sent_on_behalf_of_user_id: ctx.onBehalfOf?.userId ?? null,
+    sent_on_behalf_of_user_id: ehInstitucional ? null : ctx.onBehalfOf?.userId ?? null,
     sent_at: now,
     metadata: {
       // As chaves da derivação de mídia (âncora do dreno, marca de foto adiada)
@@ -1226,6 +1410,10 @@ export async function sendMessageHandler(
       // `input.metadata` de propósito, como `ai_actor_name`: o cliente da API
       // não escolhe como a própria chamada aparece na conversa.
       ...(nomeDaIntegracao ? { [CHAVE_DO_NOME_DA_INTEGRACAO]: nomeDaIntegracao } : {}),
+      ...(ehInstitucional ? { [CHAVE_DO_MODO_DE_ENVIO]: MODO_DE_ENVIO_INSTITUCIONAL } : {}),
+      // O MESMO formato da menção recebida (`lib/messaging/mencoes-de-grupo.ts`):
+      // a bolha resolve as duas pela mesma função, sem caminho novo (#5879).
+      ...(mencoesDoEnvio.length > 0 ? { [CHAVE_DAS_MENCOES]: mencoesDoEnvio } : {}),
       ...(botoesDoModeloEnviado.length > 0 ? { [CHAVE_DOS_BOTOES_DO_MODELO]: botoesDoModeloEnviado } : {}),
       // Os dois nomes viajam GRAVADOS porque o balão não faz join: "Fulano ·
       // via {token}" é desenhado da própria linha. Vêm DEPOIS de
@@ -1250,7 +1438,11 @@ export async function sendMessageHandler(
     .select(MSG_COLS)
     .single();
 
+  // Replay do mesmo envio (23505 no id interno): o pedido de transcrição já
+  // saiu na primeira passada, e repeti-lo pagaria a mesma leitura duas vezes.
+  let ehReplay = false;
   if (insErr?.code === "23505" && ctx.internalMessageId) {
+    ehReplay = true;
     const existing = await supabase
       .from("messages")
       .select(MSG_COLS)
@@ -1268,6 +1460,18 @@ export async function sendMessageHandler(
     )
       return created as unknown as Message;
   }
+  // O trigger `trg_limite_da_rede_na_insercao` (9639) é a rede de proteção do teto: duas
+  // mensagens no mesmo segundo leem a mesma contagem, e quem perde a corrida volta aqui
+  // com o MESMO 422 que a checagem de cima dá, em vez de nascer `failed` com erro cru.
+  if (insErr?.hint === "limite_da_rede") {
+    throw new ApiError(
+      422,
+      "limite_da_rede",
+      { codigo: "teto_da_rede", rede: "tiktok" },
+      ctx.requestId,
+      "Limite do TikTok: 10 respostas desde a última mensagem do cliente, e elas já foram usadas. Só depois que o cliente escrever de novo dá para responder.",
+    );
+  }
   if (insErr || !created) {
     throw new ApiError(
       500,
@@ -1278,6 +1482,42 @@ export async function sendMessageHandler(
     );
   }
   let message = created as unknown as Message;
+
+  // O áudio que a equipe gravou vira texto como o do lead (ver
+  // `pedeTranscricaoDoAudioEnviado`). Pedido ANTES do envio ao canal, porque a
+  // leitura é do arquivo no bucket e não depende de o canal aceitar: um áudio
+  // que falhou ao sair continua na conversa e continua sendo fala da equipe.
+  // Fire-and-forget como o `message.sent`: a transcrição não pode atrasar nem
+  // derrubar o envio.
+  if (
+    !ehReplay &&
+    !c.is_group &&
+    pedeTranscricaoDoAudioEnviado({
+      type: message.type,
+      mediaStoragePath: message.media_storage_path,
+      sentVia: message.sent_via,
+      jaTemTexto: message.media_derived_status === "ready",
+    })
+  ) {
+    void supabase
+      .rpc("emit_event", {
+        p_event_type: "media.derive_requested",
+        p_entity_kind: "message",
+        p_entity_id: message.id,
+        p_payload: { message_id: message.id },
+        p_metadata: { source: "inbox_outbound_audio", request_id: ctx.requestId },
+        p_organization_id: c.organization_id,
+      })
+      .then(({ error }) => {
+        if (error)
+          logger.warn("messages.send.derive_requested_failed", {
+            code: error.code,
+            message: error.message,
+            organization_id: c.organization_id,
+            message_id: message.id,
+          });
+      });
+  }
 
   // O canal vem da SESSÃO (migration 0087), não de um literal. O fallback só
   // alcança o caso em que o embed não trouxe a sessão — impossível hoje
@@ -1404,6 +1644,18 @@ export async function sendMessageHandler(
       const fronteiraJaConferida = mesmaFronteira(currentExecutionBoundary(), ctx.serviceBoundary ?? null);
       const operacaoJaConferida = mesmaOperacao(currentExecutionAgentOperation(), ctx.agentOperation);
       const checkBoundary = async () => {
+        if (ehInstitucional) {
+          const { data: atual, error: erroStatus } = await supabase
+            .from("conversations")
+            .select("status")
+            .eq("id", c.id)
+            .eq("organization_id", c.organization_id)
+            .maybeSingle();
+          const statusAtual = (atual as { status?: string | null } | null)?.status ?? null;
+          if (erroStatus || !atual || conversaEncerradaParaEnvioInstitucional(statusAtual)) {
+            throw new ConversaEncerradaNoCorteError(statusAtual);
+          }
+        }
         await guardServiceEffect();
         await guardAgendaEffect();
         if (ctx.prospectingDelivery) await assertProspectingDelivery(supabase, ctx.prospectingDelivery);
@@ -1614,6 +1866,7 @@ export async function sendMessageHandler(
           kind: input.type,
           body: corpoDoCanal(input.body ?? "") ?? "",
           replyToExternalId: citada?.external_id ?? null,
+          ...(jidsMencionados.length > 0 ? { mentions: jidsMencionados } : {}),
           ...lidas,
         }));
       }
@@ -1686,6 +1939,16 @@ export async function sendMessageHandler(
         if (erroAoMarcar?.code === "23505") ({ data: updated } = await marcarEnviada(false));
       }
       if (updated) message = updated as unknown as Message;
+      // Chat no site: a resposta ficou `sent`, e o stream do visitante é ACORDADO para lê-la do
+      // banco. O sinal não leva a mensagem. Best-effort de propósito: se o sinal se perder, o
+      // stream relê o banco na conexão seguinte e na varredura de segurança.
+      if (updated && c.channel_sessions?.provider === "webchat" && c.channel_session_id && c.provider_conversation_id) {
+        void publicarSaida(supabase, {
+          organizationId: ctx.organization_id,
+          channelSessionId: c.channel_session_id,
+          visitanteId: c.provider_conversation_id,
+        });
+      }
       }
     } catch (err) {
       if (err instanceof AgendaPuladoError) {
@@ -1742,13 +2005,39 @@ export async function sendMessageHandler(
           .maybeSingle();
         throw err;
       }
+      if (err instanceof ConversaEncerradaNoCorteError) {
+        await supabase
+          .from("messages")
+          .update({
+            status: "failed",
+            error_code: "conversation_closed",
+            error_message:
+              "Não enviada: a conversa foi encerrada, resolvida ou arquivada antes do envio institucional.",
+          })
+          .eq("id", message.id)
+          .eq("organization_id", ctx.organization_id)
+          .eq("status", "queued")
+          .select("id")
+          .maybeSingle();
+        throw new ApiError(
+          409,
+          "state_conflict",
+          err.statusAtual ? { conversation_status: err.statusAtual } : undefined,
+          ctx.requestId,
+          traduzir(
+            "Não é possível enviar mensagem institucional em conversa encerrada, resolvida ou arquivada.",
+            ctx.idioma ?? "pt-BR",
+          ),
+        );
+      }
       if (err instanceof StaleServiceBoundaryError || err instanceof AgendaDeferredError || err instanceof ApprovedReplyReceiptPersistenceError) throw err;
       const msg = err instanceof Error ? err.message : adapter.codes.unknownError;
       // `storage_sign_failed` fica literal: é falha do NOSSO Storage, não do
       // canal — a URL assinada é montada antes de qualquer coisa tocar o adapter.
-      const code = msg.startsWith("storage_sign_failed")
-        ? "storage_sign_failed"
-        : adapter.codes.sendFailed;
+      const code = codigoDaFalhaDeEnvio(
+        err,
+        msg.startsWith("storage_sign_failed") ? "storage_sign_failed" : adapter.codes.sendFailed,
+      );
 
       // Falta de CREDENCIAL não é falha desta mensagem: é canal ainda não
       // conectado, e o desfecho certo é `queued` — a mesma coisa que o ramo de
@@ -1855,7 +2144,7 @@ export async function sendMessageHandler(
     }
   }
 
-  if (!ctx.approvedReply) {
+  if (!ctx.approvedReply && !ehInstitucional) {
   const conversationUpdate: {
     last_outbound_at: string;
     last_message_at: string;
@@ -1867,7 +2156,12 @@ export async function sendMessageHandler(
     last_outbound_at: now,
     last_message_at: now,
     last_message_preview: previewFrom({
-      body: input.body,
+      // A lista da Inbox mostra o NOME, não `@<lid>` — a mesma correção que a
+      // ingestão de grupo faz na recebida (#3566), agora na enviada (#5879).
+      body:
+        mencoesDoEnvio.length > 0
+          ? textoComMencoesResolvidas(input.body ?? null, mencoesDoEnvio) ?? undefined
+          : input.body,
       media_url: input.media_url,
       media_storage_path: input.media_storage_path,
       type: input.type,
@@ -1966,17 +2260,26 @@ export async function sendMessageHandler(
   // identidade provada: pô-la na coluna de autor faria o log dizer que ela
   // agiu, quando ninguém a autenticou nesta chamada.
   const emNomeDe = ctx.onBehalfOf ? { on_behalf_of_user_id: ctx.onBehalfOf.userId } : {};
+  const modoInstitucionalAudit = ehInstitucional
+    ? { [CHAVE_DO_MODO_DE_ENVIO]: MODO_DE_ENVIO_INSTITUCIONAL }
+    : {};
   // Fire-and-forget pela doutrina de audit: `audit()` nunca lança e reporta a
   // própria falha ao Sentry.
   void audit({
     action: "message.sent",
     actorUserId: a.actorUserId,
-    actorApiTokenId: ctx.onBehalfOf ? apiTokenIdDoActor(ctx.actor) : undefined,
+    actorApiTokenId: ctx.onBehalfOf || ehInstitucional ? apiTokenIdDoActor(ctx.actor) : undefined,
     organizationId: c.organization_id,
     resourceType: "message",
     resourceId: message.id,
     requestId: ctx.requestId,
-    metadata: { ...a.metadataActor, ...emNomeDe, status: message.status, type: message.type },
+    metadata: {
+      ...a.metadataActor,
+      ...emNomeDe,
+      ...modoInstitucionalAudit,
+      status: message.status,
+      type: message.type,
+    },
   });
 
   // Sem `await`: quem consome `message.sent` é o dispatcher do event_log, que lê
@@ -1986,8 +2289,8 @@ export async function sendMessageHandler(
       p_event_type: "message.sent",
       p_entity_kind: "message",
       p_entity_id: message.id,
-      p_payload: { status: message.status, conversation_id: c.id },
-      p_metadata: { request_id: ctx.requestId, ...a.metadataActor, ...emNomeDe },
+      p_payload: { status: message.status, conversation_id: c.id, ...modoInstitucionalAudit },
+      p_metadata: { request_id: ctx.requestId, ...a.metadataActor, ...emNomeDe, ...modoInstitucionalAudit },
       p_organization_id: c.organization_id,
     })
     .then(({ error }) => {

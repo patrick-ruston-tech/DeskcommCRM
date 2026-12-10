@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -397,6 +398,13 @@ export function ProspectingClient() {
   // a cada save (sem effect e sem sobrescrever o que está digitado no refetch).
   const [formRev, setFormRev] = useState(0);
   const personalizacaoInicial = data?.personalizacao ?? null;
+  // #5179: o interruptor da pausa da IA é da ORGANIZAÇÃO (mesma fatia
+  // `settings.prospeccao`), e o valor da tela vem do servidor até alguém mexer
+  // nele. `null` = ainda não mexido, então mostra o gravado.
+  const [naoPausarAntesDaResposta, setNaoPausarAntesDaResposta] = useState<boolean | null>(null);
+  const pausaAntesDaRespostaLigada =
+    naoPausarAntesDaResposta ??
+    personalizacaoInicial?.nao_pausar_antes_da_primeira_resposta === true;
   // Edição do ritmo de uma campanha PAUSADA; vale para uma campanha por vez.
   const [ritmo, setRitmo] = useState<{
     campaignId: string;
@@ -421,6 +429,18 @@ export function ProspectingClient() {
   // Levar a lista para outra campanha: confirmação + recibo (repetir não cria outra).
   const [confirmandoMover, setConfirmandoMover] = useState<string | null>(null);
   const moverAttempt = useRef<{ campaignId: string; id: string } | null>(null);
+  // Adicionar empresas a uma campanha PAUSADA (#4359, item 2): uma campanha por
+  // vez, e o arquivo é daquele formulário — trocar de campanha não reaproveita o
+  // arquivo da outra.
+  const [adicionando, setAdicionando] = useState<string | null>(null);
+  const [arquivoAdicionar, setArquivoAdicionar] = useState<File | null>(null);
+  const [arquivoAdicionarKey, setArquivoAdicionarKey] = useState(0);
+  // O recibo mora NO CARTÃO, onde o formulário estava: o aviso do topo da página
+  // fica fora da vista depois do envio (medido na prova de tela do #5730).
+  const [reciboAdicionar, setReciboAdicionar] = useState<{
+    campaignId: string;
+    texto: string;
+  } | null>(null);
   const campaign = data?.campaigns.find((c) => c.id === selected) ?? data?.campaigns[0];
   // #4359: a lista principal e o filtro das arquivadas são as duas metades do MESMO
   // conjunto. Uma campanha arquivada sai da principal e aparece no filtro — nunca
@@ -459,6 +479,10 @@ export function ProspectingClient() {
     config.texto_da_saida,
     data?.organization_locale,
   );
+  // #5133: a janela invertida (início chegando ao fim) é a MESMA régua do aviso
+  // embaixo das horas — uma régua só. Sem ela no `disabled`, o clique passava e o
+  // erro genérico subia para o topo, longe do campo que o causou.
+  const janelaInvalida = config.janela != null && config.janela.inicio >= config.janela.fim;
   // "Configurada" é a campanha que TEM agente escolhido. Config parcial salva
   // pelo meio (instrução/qualificação sem agente) NÃO trava a etapa 2: medido na
   // VPS, 3 rascunhos assim ficavam sem como ser iniciados.
@@ -669,6 +693,53 @@ export function ProspectingClient() {
       moverAttempt.current = null;
       setConfirmandoMover(null);
       if (destino.id) setSelected(destino.id);
+    }
+  }
+  // #4359, item 2: a planilha nova entra na campanha que já existe, PAUSADA.
+  // A triagem e a escrita são do servidor (`/api/v1/prospecting/adicionar`); a
+  // tela só manda o arquivo e a campanha de destino.
+  async function adicionarEmpresas(campaignId: string) {
+    if (!arquivoAdicionar) {
+      setError(t("Escolha o arquivo da planilha."));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setReciboAdicionar(null);
+    try {
+      const form = new FormData();
+      form.set("campanha_id", campaignId);
+      form.set("file", arquivoAdicionar);
+      const res = await fetch("/api/v1/prospecting/adicionar", {
+        method: "POST",
+        body: form,
+        credentials: "same-origin",
+      });
+      const corpo = (await res.json().catch(() => null)) as {
+        data?: { campaign_id: string; inseridos: number; total_recusadas: number };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !corpo?.data) {
+        setError(corpo?.error?.message ?? t("Não foi possível adicionar as empresas."));
+        return;
+      }
+      const r = corpo.data;
+      // Sem empresa nova não há o que pôr na fila: o recibo não pede o Retomar.
+      setReciboAdicionar({
+        campaignId,
+        texto: `${r.inseridos} ${t("empresas entraram nesta campanha.")}${
+          r.total_recusadas > 0 ? ` ${r.total_recusadas} ${t("ficaram de fora.")}` : ""
+        }${r.inseridos > 0 ? ` ${t("Retome a campanha para que elas entrem na fila.")}` : ""}`,
+      });
+      setArquivoAdicionar(null);
+      setArquivoAdicionarKey((k) => k + 1);
+      setAdicionando(null);
+      await query.refetch();
+    } catch {
+      setError(t("Não foi possível adicionar as empresas."));
+    } finally {
+      setBusy(false);
     }
   }
   // O modelo é gerado aqui, no navegador: `;` e BOM UTF-8 para o Excel em português abrir
@@ -1161,6 +1232,73 @@ export function ProspectingClient() {
             </Button>
           </form>
           </details>
+        </Card>
+      )}
+      {/*
+        #5179 — A PAUSA DA IA NA PROSPECÇÃO, ligada por organização.
+        Mesma fatia (`settings.prospeccao`) e mesmo PATCH do card da voz: o
+        pedido é a mensagem do vendedor pelo celular não calar a IA ANTES de o
+        lead responder. A tela diz o limite em uma frase (depois da resposta a
+        pausa continua) para o interruptor não prometer mais do que faz. O
+        formulário manda o restante da fatia como está no servidor: a rota grava
+        `prospeccao` inteira, e um save daqui não pode apagar a voz.
+      */}
+      {data && (
+        <Card className="p-5">
+          <h2 className="text-lg font-semibold">{t("Pausa da IA na prospecção")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t(
+              "Vale só na conversa que nasceu de uma campanha e só até o lead responder pela primeira vez. Depois da primeira resposta, cada mensagem que você mandar pelo celular pausa a IA como sempre.",
+            )}
+          </p>
+          <form
+            className="mt-4 space-y-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError(null);
+              setNotice(null);
+              try {
+                const p = personalizacaoInicial ?? {};
+                await apiClient.patch("/api/v1/settings/prospeccao", {
+                  vendedor_nome: p.vendedor_nome,
+                  vendedor_apresentacao: p.vendedor_apresentacao,
+                  vendedor_diferencial: p.vendedor_diferencial,
+                  vocabulario: p.vocabulario ?? {},
+                  nao_pausar_antes_da_primeira_resposta: pausaAntesDaRespostaLigada,
+                });
+                await query.refetch();
+                setNaoPausarAntesDaResposta(null);
+                setNotice(t("Pausa da IA atualizada."));
+              } catch (err) {
+                setError(err instanceof Error ? err.message : t("Não foi possível concluir a operação."));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <div className="flex items-start gap-3">
+              <Switch
+                id="prospecting-nao-pausar-antes-da-resposta"
+                checked={pausaAntesDaRespostaLigada}
+                onCheckedChange={setNaoPausarAntesDaResposta}
+                disabled={busy}
+              />
+              <div className="space-y-1">
+                <Label htmlFor="prospecting-nao-pausar-antes-da-resposta">
+                  {t("Não pausar a IA antes da primeira resposta do lead")}
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "Ligada, a mensagem que você manda do celular numa conversa de campanha não desliga a IA enquanto o lead não respondeu — a abordagem não fica sem resposta automática. Desligada (padrão), a IA pausa por 60 minutos a cada mensagem sua, como sempre.",
+                  )}
+                </p>
+              </div>
+            </div>
+            <Button disabled={busy} type="submit">
+              {t("Salvar pausa da IA")}
+            </Button>
+          </form>
         </Card>
       )}
       <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
@@ -1737,6 +1875,23 @@ export function ProspectingClient() {
                           >
                             {t("Editar instrução e critérios")}
                           </Button>
+                          {/* #4359, item 2: montar a lista de novo não precisa
+                              virar campanha nova — a planilha entra AQUI, com a
+                              mesma triagem. Some quando a campanha está
+                              arquivada: quem saiu da lista não recebe empresa. */}
+                          {arquivadaEm(campaign.config) === null && (
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() =>
+                                setAdicionando((atual) =>
+                                  atual === campaign.id ? null : campaign.id,
+                                )
+                              }
+                            >
+                              {t("Adicionar empresas")}
+                            </Button>
+                          )}
                           {/* #4359: campanha arquivada NÃO retoma por aqui — retomar
                               a deixaria invisível e enviando, o pior desfecho. O
                               servidor recusa a retomada e a tela nem oferece. */}
@@ -1775,6 +1930,56 @@ export function ProspectingClient() {
                         {t("Revise e aprove as prévias pendentes antes de retomar a fila.")} ({aprovacoesPendentes})
                       </p>
                     )}
+                    {/* Só enquanto pausada: depois do Retomar, "retome" seria mentira. */}
+                    {reciboAdicionar?.campaignId === campaign.id && campaign.status === "paused" && (
+                      <p role="status" className="mt-4 rounded-md border bg-muted/30 p-3 text-sm">
+                        {reciboAdicionar.texto}
+                      </p>
+                    )}
+                    {adicionando === campaign.id &&
+                      campaign.status === "paused" &&
+                      arquivadaEm(campaign.config) === null && (
+                        <div
+                          role="region"
+                          aria-label={t("Adicionar empresas")}
+                          className="mt-4 space-y-3 rounded-md border p-4"
+                        >
+                          <p className="text-sm">
+                            {t(
+                              "As empresas da planilha entram nesta campanha, com a mesma triagem de uma campanha nova. Quem já é contato, quem pediu para não ser abordado e linhas repetidas ficam de fora.",
+                            )}
+                          </p>
+                          <div>
+                            <Label htmlFor="prospecting-adicionar-arquivo">
+                              {t("Arquivo da planilha")}
+                            </Label>
+                            <Input
+                              id="prospecting-adicionar-arquivo"
+                              key={arquivoAdicionarKey}
+                              type="file"
+                              accept=".csv,.xlsx"
+                              disabled={busy}
+                              onChange={(e) => setArquivoAdicionar(e.target.files?.[0] ?? null)}
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button disabled={busy} onClick={() => void adicionarEmpresas(campaign.id)}>
+                              {t("Adicionar à campanha")}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                setAdicionando(null);
+                                setArquivoAdicionar(null);
+                              }}
+                            >
+                              {t("Cancelar")}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     {confirmandoMover === campaign.id &&
                       (campaign.status === "paused" || campaign.status === "completed") && (
                         <div
@@ -2135,12 +2340,36 @@ export function ProspectingClient() {
                         className="mt-5 space-y-4"
                         onSubmit={(e) => {
                           e.preventDefault();
-                          void perform(
-                            { action: "start", id: campaign.id, config },
-                            t(
-                              "Campanha iniciada. A primeira abordagem será preparada após um minuto.",
-                            ),
-                          );
+                          void perform({ action: "start", id: campaign.id, config }, (resposta) => {
+                            // Entrou pausada esperando a janela (#4830, saída 2):
+                            // o aviso é o mesmo motivo do cartão, não a promessa
+                            // de abordagem em um minuto.
+                            const motivo = (resposta as { data?: { motivo?: unknown } }).data
+                              ?.motivo;
+                            // Uma chave literal por ramo: `t(motivo)` não teria espanhol
+                            // conferido (cerca i18n-espanhol-cobre-a-tela). As frases são
+                            // MOTIVO_DA_PAUSA_PELA_JANELA e MOTIVO_DA_ESPERA_PELO_NUMERO de
+                            // lib/prospecting/janela-da-campanha.ts, que não pode vir para o
+                            // navegador (puxa o código do canal).
+                            if (motivo === "Fora do horário da campanha. Ela volta sozinha na próxima abertura.") {
+                              return t("Fora do horário da campanha. Ela volta sozinha na próxima abertura.");
+                            }
+                            if (
+                              motivo ===
+                              "O horário da campanha abriu, mas o número está com outra campanha em andamento. Ela retoma sozinha quando o número ficar livre."
+                            ) {
+                              return t(
+                                "O horário da campanha abriu, mas o número está com outra campanha em andamento. Ela retoma sozinha quando o número ficar livre.",
+                              );
+                            }
+                            // Motivo que esta tela não conhece: mostra o texto do servidor,
+                            // nunca a promessa de abordagem em um minuto.
+                            return typeof motivo === "string"
+                              ? motivo
+                              : t(
+                                  "Campanha iniciada. A primeira abordagem será preparada após um minuto.",
+                                );
+                          });
                         }}
                       >
                         {configCompleta && (
@@ -2465,6 +2694,7 @@ export function ProspectingClient() {
                                       max={23}
                                       value={config.janela.inicio}
                                       disabled={busy}
+                                      aria-invalid={janelaInvalida}
                                       onChange={(e) =>
                                         update("janela", {
                                           ...config.janela!,
@@ -2485,6 +2715,7 @@ export function ProspectingClient() {
                                       max={24}
                                       value={config.janela.fim}
                                       disabled={busy}
+                                      aria-invalid={janelaInvalida}
                                       onChange={(e) =>
                                         update("janela", {
                                           ...config.janela!,
@@ -2495,7 +2726,7 @@ export function ProspectingClient() {
                                     />
                                   </div>
                                 </div>
-                                {config.janela.inicio >= config.janela.fim && (
+                                {janelaInvalida && (
                                   <p className="text-xs text-destructive" role="alert">
                                     {t(
                                       "A janela precisa começar antes de terminar (ex.: 7h às 12h).",
@@ -2757,7 +2988,8 @@ export function ProspectingClient() {
                             !agents.length ||
                             !data?.channels.some((c) => c.status === "WORKING") ||
                             etiquetasComProblema !== null ||
-                            problemaDoTextoDaSaida !== null
+                            problemaDoTextoDaSaida !== null ||
+                            janelaInvalida
                           }
                         >
                           {t("Iniciar abordagens com IA")}
