@@ -210,7 +210,7 @@ export interface NovaEntradaAutomatica {
   default_pipeline_id: string;
   default_stage_id: string;
   redirect_to?: string | null;
-  field_map?: Record<string, string[]>;
+  field_map?: Record<string, unknown>;
   form_fields?: WebhookFormField[];
   /** Já CIFRADO pelo chamador. A operação nunca vê plaintext de segredo. */
   secret_encrypted?: string | null;
