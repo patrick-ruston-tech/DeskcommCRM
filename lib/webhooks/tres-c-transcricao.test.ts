@@ -280,3 +280,52 @@ describe("processarPedidoDeTranscricao", () => {
     expect(r).toMatchObject({ status: "ok", detail: "credencial_openai_recusada" });
   });
 });
+
+describe("nota interna na conversa (R2)", () => {
+  const anotar = vi.fn(async () => "nota_criada" as const);
+
+  it("depois de gravar o resumo no card, pede a nota com o resumo, o agente e a chamada", async () => {
+    deps.anotarNaConversa = anotar;
+    const r = await processarPedidoDeTranscricao(linha({ agente: "Arielle" }), deps);
+    expect(r).toMatchObject({ status: "ok", detail: "resumida" });
+    expect(anotar).toHaveBeenCalledTimes(1);
+    expect(anotar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: ORG,
+        leadId: "lead-1",
+        contactId: "contato-1",
+        chamadaId: "chamada-777",
+        agente: "Arielle",
+        resumo: RESUMO_FICTICIO,
+      }),
+    );
+    const meta = (auditar.mock.calls[0] as unknown[])[0] as { metadata: Record<string, unknown> };
+    expect(meta.metadata.nota_da_conversa).toBe("nota_criada");
+  });
+
+  it("resumo já existente: sem IA, só garante a nota com o resumo gravado (backfill por reenvio)", async () => {
+    deps.anotarNaConversa = anotar;
+    m.anotacoes = [{ id: "nota-antiga", payload: { resumo_da_ligacao: RESUMO_FICTICIO } } as never];
+    const r = await processarPedidoDeTranscricao(linha(), deps);
+    expect(r).toMatchObject({ status: "ok", detail: "ja_resumida:nota_criada" });
+    expect(transcrever).not.toHaveBeenCalled();
+    expect(fetchFalso).not.toHaveBeenCalled();
+    expect(anotar).toHaveBeenCalledWith(expect.objectContaining({ resumo: RESUMO_FICTICIO }));
+    expect(insercoes("crm_lead_activities")).toHaveLength(0);
+  });
+
+  it("falha na nota não derruba o resumo do card", async () => {
+    deps.anotarNaConversa = vi.fn(async () => {
+      throw new Error("banco fora");
+    });
+    const r = await processarPedidoDeTranscricao(linha(), deps);
+    expect(r).toMatchObject({ status: "ok", detail: "resumida" });
+    expect(insercoes("crm_lead_activities")).toHaveLength(1);
+  });
+
+  it("sem a dependência (outros usos), nada de nota", async () => {
+    const r = await processarPedidoDeTranscricao(linha(), deps);
+    expect(r).toMatchObject({ status: "ok", detail: "resumida" });
+    expect(anotar).not.toHaveBeenCalled();
+  });
+});
