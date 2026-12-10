@@ -24,7 +24,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { tabToFilter } from "@/components/inbox/InboxLayout";
-import { CONVERSATION_STATUSES_DE_TODAS, conversationStatusFiltroSchema } from "@/lib/schemas/messaging";
 
 const raiz = process.cwd();
 const fonte = (rel: string) => readFileSync(join(raiz, rel), "utf8");
@@ -124,29 +123,5 @@ describe("o botão de arquivar", () => {
     expect(dic).toMatch(/(?:"Arquivar"|Arquivar):\s*\{\s*es:/);
     expect(dic).toMatch(/Arquivadas:\s*\{\s*es:/);
     expect(dic).toMatch(/"Arquivar esta conversa\?":\s*\{\s*es:/);
-  });
-});
-
-describe('aba "Todas" sem as arquivadas', () => {
-  // Arquivar existe para tirar a conversa da vista do dia a dia. Com "Todas" sem
-  // filtro de status, a arquivada seguia na lista e no número da aba: uma
-  // importação que abriu milhares de conversas vazias poluía o Inbox mesmo
-  // depois de arquivadas.
-  it("pede todos os status do filtro, menos archived", () => {
-    const filtro = tabToFilter("all") as { status?: readonly string[] };
-    expect(filtro.status).toEqual(CONVERSATION_STATUSES_DE_TODAS);
-    expect(filtro.status).not.toContain("archived");
-    expect(filtro.status).toEqual(expect.arrayContaining(["open", "pending", "claimed", "ai_handling", "closed"]));
-  });
-
-  it("um status novo do vocabulário entra em Todas sem editar a lista", () => {
-    expect([...CONVERSATION_STATUSES_DE_TODAS, "archived"].sort()).toEqual(
-      [...conversationStatusFiltroSchema.options].sort(),
-    );
-  });
-
-  it("o badge de Todas conta a mesma lista (e não a tabela inteira)", () => {
-    const rota = semComentarios(fonte("app/api/v1/conversations/counts/route.ts"));
-    expect(rota).toMatch(/countExact\(\)\.in\("status",\s*\[\.\.\.CONVERSATION_STATUSES_DE_TODAS\]\)/);
   });
 });

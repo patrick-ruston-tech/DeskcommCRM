@@ -40,6 +40,9 @@ import {
 } from "./leads";
 import { crmGetPipelineForecast, crmListPipelines } from "./pipelines";
 import { crmSendMaterial, crmSendWhatsappMessage } from "./messages";
+// #5836 — o upload que faltava: guarda o arquivo que o próprio integrador gerou
+// e devolve o `storage_path` que o envio acima aceita.
+import { crmUploadConversationMedia } from "./midia";
 import { crmPublishWhatsappStatus } from "./status";
 import { crmStartConversationAndSend } from "./start-conversation";
 import {
@@ -81,6 +84,9 @@ import {
   crmListTags,
   crmListTeamMembers,
   crmListWebhookSourceEvents,
+  crmGetChannelStatus,
+  crmGetIgnoredDeviceMessages,
+  crmSetIgnoredDeviceMessages,
   crmListWebhookSources,
   crmRenderMessageTemplate,
   crmSetAutomationRuleActive,
@@ -98,6 +104,11 @@ import {
   crmRescheduleAppointment,
   crmSetAppointmentOutcome,
 } from "./agendamento";
+import {
+  crmCreateTask,
+  crmListTasks,
+  crmUpdateTask,
+} from "./tarefas";
 import {
   crmScheduleFollowup,
   crmEnrollFollowupFlow,
@@ -117,8 +128,9 @@ import {
   crmSaveAiAgentDraft,
   crmTestAiAgentVersion,
 } from "./agentes";
-import { crmCreateTask, crmListTasks, crmUpdateTask } from "./tarefas";
 import { crmSaveLeadDiagnosis } from "./diagnostico";
+// A exclusão de tarefa (#4516), a única que `./tarefas` não tem.
+import { crmDeleteTask } from "./tarefas-escrita";
 
 // Cast via `unknown` porque McpToolDefinition<TInput> nao e covariante
 // em TInput (handler usa TInput em posicao contravariante). Coletar
@@ -179,6 +191,9 @@ export const allTools: ReadonlyArray<McpToolDefinition> = [
   crmRenderMessageTemplate,
   crmListWebhookSources,
   crmListWebhookSourceEvents,
+  crmGetChannelStatus,
+  crmGetIgnoredDeviceMessages,
+  crmSetIgnoredDeviceMessages,
   crmListAutomationRules,
   crmListAutomationRuns,
   crmListTeamMembers,
@@ -208,6 +223,10 @@ export const allTools: ReadonlyArray<McpToolDefinition> = [
   // Diagnóstico da empresa na ficha do contato (decisão D7: grava direto).
   crmSaveLeadDiagnosis,
   crmSendWhatsappMessage,
+  // #5836 — o PRIMEIRO passo do envio de arquivo sem link público. Vem antes
+  // do material de propósito: é ele que produz o `storage_path` que os dois
+  // envios abaixo consomem.
+  crmUploadConversationMedia,
   // #4129 — o material cadastrado da empresa, como documento. Serve ao wire
   // (API/MCP); no turno, o envio é da nativa `send_message` com `material_id`.
   crmSendMaterial,
@@ -244,6 +263,8 @@ export const allTools: ReadonlyArray<McpToolDefinition> = [
   crmRollbackAiAgent,
   crmCreateTask,
   crmUpdateTask,
+  // Apagar (#4516): a que o arquivo da main não traz.
+  crmDeleteTask,
   // handoff (special)
   crmRequestHumanHandoff,
 ] as unknown as ReadonlyArray<McpToolDefinition>;

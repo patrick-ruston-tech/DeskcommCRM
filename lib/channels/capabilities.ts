@@ -35,6 +35,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // É a linha que conversa com um APARELHO pareado: a agenda salva no
     // celular está lá dentro, e o `contacts/all` a devolve paginada (#2736).
     phonebook: true,
+    whatsappLabels: true,
     // Status é do WhatsApp com aparelho atrás: só a linha por QR tem o
     // endpoint de publicação. Ver `publishStatus` em `./types`.
     statusUpdates: true,
@@ -62,6 +63,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // Nenhuma destas linhas conversa com um aparelho pareado — não existe
     // agenda de celular a ler, e dizer `true` aqui seria um botão que só falha.
     phonebook: false,
+    whatsappLabels: false,
     // A API oficial não tem endpoint de Status: o gesto só existe no app do
     // WhatsApp, atrás de um aparelho pareado. Declarar `true` aqui ofereceria
     // um botão que sempre falha (ver `publishStatus` em `./types`).
@@ -126,6 +128,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // Nenhuma destas linhas conversa com um aparelho pareado — não existe
     // agenda de celular a ler, e dizer `true` aqui seria um botão que só falha.
     phonebook: false,
+    whatsappLabels: false,
     // A API oficial não tem endpoint de Status: o gesto só existe no app do
     // WhatsApp, atrás de um aparelho pareado. Declarar `true` aqui ofereceria
     // um botão que sempre falha (ver `publishStatus` em `./types`).
@@ -154,6 +157,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // Nenhuma destas linhas conversa com um aparelho pareado — não existe
     // agenda de celular a ler, e dizer `true` aqui seria um botão que só falha.
     phonebook: false,
+    whatsappLabels: false,
     // A API oficial não tem endpoint de Status: o gesto só existe no app do
     // WhatsApp, atrás de um aparelho pareado. Declarar `true` aqui ofereceria
     // um botão que sempre falha (ver `publishStatus` em `./types`).
@@ -187,6 +191,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // Nenhuma destas linhas conversa com um aparelho pareado — não existe
     // agenda de celular a ler, e dizer `true` aqui seria um botão que só falha.
     phonebook: false,
+    whatsappLabels: false,
     // A API oficial não tem endpoint de Status: o gesto só existe no app do
     // WhatsApp, atrás de um aparelho pareado. Declarar `true` aqui ofereceria
     // um botão que sempre falha (ver `publishStatus` em `./types`).
@@ -244,6 +249,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     // Nenhuma destas linhas conversa com um aparelho pareado — não existe
     // agenda de celular a ler, e dizer `true` aqui seria um botão que só falha.
     phonebook: false,
+    whatsappLabels: false,
     // Status é do WhatsApp: não existe neste canal.
     statusUpdates: false,
     // A conversão de venda volta à Meta pela conversa de WhatsApp; o robô do
@@ -273,6 +279,7 @@ export const CHANNEL_CAPABILITIES: Record<ProviderDeMensagem, ChannelCapabilitie
     podeReagir: false,
     transmissao: false,
     phonebook: false,
+    whatsappLabels: false,
     statusUpdates: false,
     reportaConversao: false,
     marcaLidasPorMensagem: false,
@@ -605,4 +612,16 @@ export function capabilitiesOf(provider: ChannelProvider): ChannelCapabilities {
   // barra em compilação; isto barra o que vem do banco em runtime.
   if (!caps) throw new Error(`unknown_channel_provider: ${provider}`);
   return caps;
+}
+
+/**
+ * A INGESTÃO desta conexão repassa a citação ("Responder" no WhatsApp) à
+ * resposta do aviso de caso (#5257)? Não é capability do canal — a API oficial
+ * também manda o contexto da resposta. Quem ainda não o lê é o NOSSO ingestor:
+ * só `lib/waha/ingest.ts` passa `citacao` a `consumirRespostaDoSuporteNoWhatsApp`.
+ * Ensinar a citar onde ela é ignorada deixaria a equipe sem resposta nenhuma.
+ * Quando outro ingestor passar a citação, ele entra aqui.
+ */
+export function ingestaoLeCitacaoDoAviso(provider: string | null | undefined): boolean {
+  return provider === "waha";
 }
