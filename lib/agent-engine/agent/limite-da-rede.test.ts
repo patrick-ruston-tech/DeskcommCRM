@@ -19,6 +19,7 @@ import {
   configDoAgenteNaRede,
   limiteDaRedeGate,
   fotosQueCabemNaJanela,
+  tetoDeEnviosDoAgente,
   tetosDeEnvioDoTurno,
 } from "./limite-da-rede";
 
@@ -176,5 +177,34 @@ describe("fotosQueCabemNaJanela: o saldo da janela decide quantas fotos saem dep
   it("janela já no teto da IA ou acima: nunca negativo", () => {
     expect(fotosQueCabemNaJanela(tiktok, politica, 8)).toBe(0);
     expect(fotosQueCabemNaJanela(tiktok, politica, 10)).toBe(0);
+  });
+});
+
+describe("tetoDeEnviosDoAgente", () => {
+  it("lê o teto do agente entre 1 e 6", () => {
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: 6 })).toBe(6);
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: 1 })).toBe(1);
+  });
+
+  it("sem a chave, ou com valor inválido, é null (vale o teto global de sempre)", () => {
+    expect(tetoDeEnviosDoAgente(null)).toBeNull();
+    expect(tetoDeEnviosDoAgente(undefined)).toBeNull();
+    expect(tetoDeEnviosDoAgente({})).toBeNull();
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: 0 })).toBeNull();
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: 7 })).toBeNull();
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: 2.5 })).toBeNull();
+    expect(tetoDeEnviosDoAgente({ envios_por_turno: "5" })).toBeNull();
+  });
+
+  it("a rede com limite próprio continua mandando, mesmo com o teto do agente", () => {
+    const politica = { fotosPorTurnoDaIa: 2 } as never;
+    expect(tetosDeEnvioDoTurno(politica, tetoDeEnviosDoAgente({ envios_por_turno: 6 }) ?? 3)).toEqual({
+      maxSendsPerTurn: 3,
+      maxTextosPorTurno: 1,
+    });
+    expect(tetosDeEnvioDoTurno(null, tetoDeEnviosDoAgente({ envios_por_turno: 6 }) ?? 3)).toEqual({
+      maxSendsPerTurn: 6,
+      maxTextosPorTurno: 6,
+    });
   });
 });

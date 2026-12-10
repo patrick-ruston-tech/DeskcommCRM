@@ -220,6 +220,12 @@ export const agentConfigSchema = z.object({
    * a leitura recusaria em silêncio.
    */
   aviso_de_handoff: z.string().max(TETO_DA_FRASE_DO_AVISO).nullable().optional(),
+  /**
+   * Teto de mensagens físicas por turno escolhido pelo agente (1–6), para um álbum
+   * de fotos numa resposta. Ausente/nulo = o teto global (`MAX_SENDS_PER_TURN`).
+   * Lido em runtime por `tetoDeEnviosDoAgente` (limite-da-rede.ts).
+   */
+  envios_por_turno: z.number().int().min(1).max(6).nullable().optional(),
 });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 

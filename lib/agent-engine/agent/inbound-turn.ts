@@ -346,6 +346,7 @@ import {
   carregarRedeDoCanal,
   configDoAgenteNaRede,
   fotosQueCabemNaJanela,
+  tetoDeEnviosDoAgente,
   tetosDeEnvioDoTurno,
 } from './limite-da-rede';
 import { limitesDaRede, politicaDaRede } from '@/lib/channels/social/limites-da-rede';
@@ -4631,9 +4632,12 @@ async function executarTurnoDoAgente(
   // A21: na rede com limite próprio o turno manda UM texto e, depois dele, até
   // `politicaDoCanal.fotosPorTurnoDaIa` fotos sem legenda — o teto físico do turno é a soma, e o do TEXTO
   // (o que `send_message` confere) é 1, para o modelo não gastar as respostas da janela.
+  // O agente pode escolher o próprio teto (`ai_agents.config.envios_por_turno`, 1–6),
+  // para mandar um álbum de fotos numa resposta. Sem a chave, o teto global de sempre;
+  // a rede com limite próprio continua mandando (`tetosDeEnvioDoTurno`).
   const { maxSendsPerTurn, maxTextosPorTurno } = tetosDeEnvioDoTurno(
     politicaDoCanal,
-    deps.knobs.maxSendsPerTurn ?? DEFAULT_MAX_SENDS_PER_TURN,
+    tetoDeEnviosDoAgente(agentConfig?.config) ?? deps.knobs.maxSendsPerTurn ?? DEFAULT_MAX_SENDS_PER_TURN,
   );
   // F3-11: estágio que o MODELO confirmou via update_lead_state neste turno (a máquina
   // F2-10 é a única porta). Comparado com a sugestão do classificador no fim → divergência.
