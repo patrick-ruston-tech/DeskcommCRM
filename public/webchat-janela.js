@@ -28,6 +28,7 @@
   var PREFIXO_TOKEN = "webchat:";
   var ROTA_SESSAO = "/api/v1/webchat/sessao";
   var ROTA_MENSAGENS = "/api/v1/webchat/mensagens";
+  var ROTA_ABERTURA = "/api/v1/webchat/abertura";
   var ROTA_EVENTOS = "/api/v1/webchat/eventos";
   var TELEFONE_INTERNACIONAL = /^\+[0-9]{8,15}$/;
   var SEPARADORES_DO_TELEFONE = /[\s().-]/g;
@@ -556,6 +557,84 @@
     var recebidos = {};
     var respostasRapidasMostradas = false;
     var containerRespostasRapidas = null;
+    // Aberturas pelo botão: cada botão escolhe o agente que ABRE a conversa. Com elas, cada carga
+    // da janela é um visitante novo (token e flag guardados não são reaproveitados).
+    var aberturas = Array.isArray(config.aberturas)
+      ? config.aberturas.filter(function (b) {
+          return typeof b === "string" && b.trim() !== "";
+        })
+      : [];
+    var comAberturas = aberturas.length > 0;
+    var containerAberturas = null;
+
+    /** Os botões das aberturas. O texto digitado fica escondido até a conversa ser aberta. */
+    function mostrarAberturas() {
+      if (containerAberturas || estado.aberturaFeita) return;
+      estilo(ui.form, { display: "none" });
+      var container = criar(doc, "div", "aberturas", null);
+      estilo(container, { display: "flex", flexDirection: "column", gap: ".4rem", margin: ".8rem 0" });
+      var botoes = [];
+      aberturas.forEach(function (rotulo, indice) {
+        var btn = criar(doc, "button", null, rotulo);
+        btn.type = "button";
+        estilo(btn, ESTILO_BOTAO);
+        btn.addEventListener("click", function () {
+          abrirPeloBotao(indice, botoes);
+        });
+        botoes.push(btn);
+        container.appendChild(btn);
+      });
+      containerAberturas = container;
+      ui.rodape.insertBefore(container, ui.form);
+    }
+
+    function abrirPeloBotao(indice, botoes) {
+      if (estado.encerrado || estado.aberturaFeita || estado.abrindo) return;
+      estado.abrindo = true;
+      botoes.forEach(function (b) {
+        b.disabled = true;
+      });
+      mostrarStatus("Abrindo a conversa…");
+      var corpo = { indice: indice, aceite: { versao: config.versaoDoAviso } };
+      pedirJson(ROTA_ABERTURA, "POST", corpo, estado.token).then(
+        function (r) {
+          estado.abrindo = false;
+          if (r.ok) {
+            estado.aberturaFeita = true;
+            if (containerAberturas) containerAberturas.remove();
+            containerAberturas = null;
+            mostrarStatus("");
+            estilo(ui.form, { display: "flex" });
+            ui.texto.focus();
+            return;
+          }
+          if (r.status === 401) {
+            apagarToken();
+            indisponivel();
+            return;
+          }
+          if (r.status === 404) {
+            indisponivel();
+            return;
+          }
+          botoes.forEach(function (b) {
+            b.disabled = false;
+          });
+          mostrarStatus(
+            r.status === 429
+              ? "Muitas tentativas em pouco tempo. Tente de novo em instantes."
+              : "Não consegui abrir a conversa. Tente de novo.",
+          );
+        },
+        function () {
+          estado.abrindo = false;
+          botoes.forEach(function (b) {
+            b.disabled = false;
+          });
+          mostrarStatus("Sem conexão. Tente de novo.");
+        },
+      );
+    }
 
     /** Mostra os botões de respostas rápidas antes da primeira mensagem. */
     function mostrarRespostasRapidas() {
@@ -809,8 +888,9 @@
       estilo(ui.form, { display: "flex" });
       mostrarStatus("");
       ui.texto.focus();
-      // Respostas rápidas antes da primeira mensagem (somem após o primeiro envio).
-      mostrarRespostasRapidas();
+      // Com aberturas, os botões de agente; sem elas, as respostas rápidas antes da primeira mensagem.
+      if (comAberturas) mostrarAberturas();
+      else mostrarRespostasRapidas();
       // Voltar à coleta (422 na primeira mensagem) passa de novo por aqui: o fluxo abre uma vez só.
       if (!estado.fluxoIniciado) {
         estado.fluxoIniciado = true;
@@ -1147,6 +1227,11 @@
     mostrarPasso(false);
     ui.passo.appendChild(criar(doc, "p", null, "Conectando…"));
 
+    if (comAberturas) {
+      // Chat com aberturas: visitante novo a cada carga, com os botões de novo.
+      apagarTokenNo(armazenamento, chave);
+      apagarFlagIniciada(armazenamento, chave);
+    }
     estado.token = lerTokenGuardado(armazenamento, chave);
     // Pula aviso e coleta só com a flag E com token: sem um dos dois, o aceite é pedido de novo.
     estado.primeiraEnviada = lerFlagIniciada(armazenamento, chave) && estado.token !== null;

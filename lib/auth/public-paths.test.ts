@@ -151,6 +151,11 @@ describe("isPublicPath", () => {
     expect(isPublicPath("/api/v1/webchat")).toBe(false);
   });
 
+  it("libera a abertura pelo botão do chat no site, sem sub-path", () => {
+    expect(isPublicPath("/api/v1/webchat/abertura")).toBe(true);
+    expect(isPublicPath("/api/v1/webchat/abertura/qualquer")).toBe(false);
+  });
+
   /**
    * A janela do chat (spec 36, F2): o visitante abre `/chat/<chave>` sem sessão. A chave pública é a
    * única coisa que a URL leva; a autoridade mora na rota. Âncora `$`: nenhum sub-path nasce público.

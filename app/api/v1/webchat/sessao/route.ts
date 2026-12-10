@@ -15,6 +15,7 @@ import { z } from "zod";
 import { fail, ok } from "@/lib/api/wrappers";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
 import { carregarAtendimento, type EstadoDoAtendimento } from "@/lib/channels/webchat/atendimento";
+import { configuracaoPublica } from "@/lib/channels/webchat/abertura";
 import { conexaoPelaChave, tokenDoBearer } from "@/lib/channels/webchat/conexao-pela-chave";
 import { descreverErro, lerCorpoJson } from "@/lib/channels/webchat/entrada-publica";
 import { assinarTokenDeVisitante, lerTokenDeVisitante } from "@/lib/channels/webchat/token";
@@ -90,7 +91,7 @@ export async function POST(req: Request) {
     return ok({
       token: assinarTokenDeVisitante({ channelSessionId: conexao.id, visitanteId, agora }),
       visitante_id: visitanteId,
-      configuracao: conexao.config,
+      configuracao: configuracaoPublica(conexao.config),
       atendimento: {
         estado: atendimento.estado,
         abre_em: atendimento.abreEm,

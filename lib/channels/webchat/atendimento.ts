@@ -103,6 +103,12 @@ export async function carregarAtendimento(
       )
       .map(({ triggerConfig, pausado }) => ({ triggerConfig, pausado }));
 
+    // Conexão atendida por ROTEADOR (os agentes não ficam presos ao canal, ficam no roteador):
+    // sem esta leitura a janela dizia "sem agente" e mostrava o aviso de equipe humana, enquanto
+    // o agente respondia logo depois (chat de teste da Macro, 10/12).
+    if (versoes.length === 0) {
+      return decidirAtendimento(await versoesDoRoteador(admin, organizationId, channelSessionId), agora);
+    }
     return decidirAtendimento(versoes, agora);
   } catch (err) {
     logger.warn("webchat: leitura do horário do atendimento falhou; atendimento tratado como aberto", {
@@ -112,4 +118,85 @@ export async function carregarAtendimento(
     });
     return ABERTO;
   }
+}
+
+/**
+ * As versões publicadas dos agentes do roteador ATIVO da conexão (reserva e membros), na mesma
+ * ordem de `carregarAtendimento`: não pausado, prioridade maior, mais antigo. Mesmo critério do
+ * motor para "o agente responde neste número" (`drain.ts`, `available`). Erro sobe: quem chama
+ * trata como `aberto`.
+ */
+async function versoesDoRoteador(
+  admin: SupabaseClient,
+  organizationId: string,
+  channelSessionId: string,
+): Promise<VersaoDoAtendimento[]> {
+  const { data: roteadores, error: erroRoteador } = await admin
+    .from("ai_routers")
+    .select("id, fallback_agent_id")
+    .eq("organization_id", organizationId)
+    .eq("channel_session_id", channelSessionId)
+    .eq("is_active", true);
+  if (erroRoteador) throw new Error(erroRoteador.message);
+  const lista = (roteadores ?? []) as Array<{ id: string; fallback_agent_id: string | null }>;
+  if (lista.length === 0) return [];
+
+  const ids = new Set<string>();
+  for (const r of lista) if (r.fallback_agent_id) ids.add(r.fallback_agent_id);
+  const { data: membros, error: erroMembros } = await admin
+    .from("ai_router_members")
+    .select("agent_id")
+    .eq("organization_id", organizationId)
+    .in(
+      "router_id",
+      lista.map((r) => r.id),
+    );
+  if (erroMembros) throw new Error(erroMembros.message);
+  for (const m of (membros ?? []) as Array<{ agent_id: string | null }>) if (m.agent_id) ids.add(m.agent_id);
+  if (ids.size === 0) return [];
+
+  const { data: agentes, error: erroAgentes } = await admin
+    .from("ai_agents")
+    .select("id, published_version_id, paused_at, archived_at, priority, created_at")
+    .eq("organization_id", organizationId)
+    .in("id", [...ids]);
+  if (erroAgentes) throw new Error(erroAgentes.message);
+  const vivos = ((agentes ?? []) as Array<{
+    id: string;
+    published_version_id: string | null;
+    paused_at: string | null;
+    archived_at: string | null;
+    priority: number | null;
+    created_at: string | null;
+  }>).filter((a) => a.published_version_id !== null && (a.archived_at ?? null) === null);
+  if (vivos.length === 0) return [];
+
+  const { data: versoes, error: erroVersoes } = await admin
+    .from("ai_agent_versions")
+    .select("id, trigger_config")
+    .eq("organization_id", organizationId)
+    .in(
+      "id",
+      vivos.map((a) => a.published_version_id as string),
+    );
+  if (erroVersoes) throw new Error(erroVersoes.message);
+  const configPorVersao = new Map(
+    ((versoes ?? []) as Array<{ id: string; trigger_config: unknown }>).map((v) => [v.id, v.trigger_config]),
+  );
+
+  return vivos
+    .filter((a) => configPorVersao.has(a.published_version_id as string))
+    .map((a) => ({
+      triggerConfig: configPorVersao.get(a.published_version_id as string),
+      pausado: (a.paused_at ?? null) !== null,
+      prioridade: a.priority ?? 0,
+      criadoEm: a.created_at ?? "",
+    }))
+    .sort(
+      (a, b) =>
+        Number(a.pausado) - Number(b.pausado) ||
+        b.prioridade - a.prioridade ||
+        a.criadoEm.localeCompare(b.criadoEm),
+    )
+    .map(({ triggerConfig, pausado }) => ({ triggerConfig, pausado }));
 }

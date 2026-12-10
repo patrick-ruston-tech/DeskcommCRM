@@ -229,6 +229,7 @@ interface Rotas {
   sessao?: () => Promise<unknown>;
   mensagens?: (corpo: { mensagem_id: string }, n: number) => unknown;
   eventos?: () => Promise<unknown>;
+  abertura?: (corpo: { indice: number }) => unknown;
 }
 
 /** Roteia as rotas da janela. `n` conta os envios de mensagem (1, 2, ...). */
@@ -244,6 +245,10 @@ function roteador(rotas: Rotas = {}, eventos: string[] = []) {
     }
     if (url.endsWith("/eventos")) {
       return rotas.eventos ? rotas.eventos() : Promise.resolve(stream(eventos));
+    }
+    if (url.endsWith("/abertura")) {
+      const corpo = JSON.parse(String(init.body)) as { indice: number };
+      return Promise.resolve(rotas.abertura ? rotas.abertura(corpo) : json(201, { data: { status: "aberta" } }));
     }
     if (url.endsWith("/mensagens")) {
       const corpo = JSON.parse(String(init.body)) as { mensagem_id: string };
@@ -947,6 +952,60 @@ describe("janela no DOM", () => {
       autoAbrirSegundos: 30,
       som: true,
     });
+  });
+
+  // ---------- Aberturas pelo botão (chat de teste da Macro, 10/12) ----------
+
+  const COM_ABERTURAS = { ...SOMENTE_CONVERSA, respostasRapidas: [], aberturas: ["Tabatinga", "Altus"] };
+
+  async function irParaAsAberturas(rotas: Rotas = {}, extras: Record<string, unknown> = {}) {
+    const r = roteador(rotas);
+    const aberta = await abrirJanela(r.fn, COM_ABERTURAS as never, extras, JSON.stringify(COM_ABERTURAS), COM_ABERTURAS);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    return { r, ...aberta };
+  }
+
+  function botoesDeAbertura(): HTMLButtonElement[] {
+    return Array.from(document.querySelectorAll<HTMLButtonElement>(".aberturas button"));
+  }
+
+  it("aberturas: mostra um botão por agente e esconde o campo de texto até abrir", async () => {
+    await irParaAsAberturas();
+    expect(botoesDeAbertura().map((b) => b.textContent)).toEqual(["Tabatinga", "Altus"]);
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(false);
+  });
+
+  it("aberturas: o clique chama a rota de abertura com o índice e o aceite, sem mensagem do visitante", async () => {
+    const { r } = await irParaAsAberturas();
+    botoesDeAbertura()[1]!.click();
+    await esperarTudo();
+    const chamada = r.chamadas.find((c) => c.url.endsWith("/abertura"));
+    expect(chamada).toBeDefined();
+    expect(JSON.parse(String(chamada!.init.body))).toEqual({ indice: 1, aceite: { versao: "v1" } });
+    expect(chamada!.init.headers?.Authorization).toBe("Bearer T1");
+    expect(corposDeMensagens(r.chamadas)).toHaveLength(0);
+    expect(document.querySelector(".aberturas")).toBeNull();
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(true);
+  });
+
+  it("aberturas: recusa mantém os botões e avisa", async () => {
+    await irParaAsAberturas({ abertura: () => json(422, { error: { code: "validation_failed" } }) });
+    botoesDeAbertura()[0]!.click();
+    await esperarTudo();
+    expect(botoesDeAbertura()).toHaveLength(2);
+    expect(botoesDeAbertura().every((b) => !b.disabled)).toBe(true);
+    expect(temTexto("Não consegui abrir a conversa. Tente de novo.")).toBe(true);
+  });
+
+  it("aberturas: cada carga é um visitante novo (token e flag guardados são descartados)", async () => {
+    const armazenamento = memoria();
+    armazenamento.mapa.set("webchat:wck_teste:iniciada", "1");
+    armazenamento.mapa.set("webchat:wck_teste", "T0");
+    const { r } = await irParaAsAberturas({}, { armazenamento });
+    const sessao = r.chamadas.find((c) => c.url.endsWith("/sessao"));
+    expect(sessao!.init.headers?.Authorization).toBeUndefined();
+    expect(botoesDeAbertura()).toHaveLength(2);
   });
 
   // ---------- F3: horário de atendimento e "Recebemos sua mensagem" ----------
