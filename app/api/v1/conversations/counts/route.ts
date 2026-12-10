@@ -17,7 +17,7 @@ import { idsDosCanaisDesativados } from "@/lib/channels/desativado";
 import { loadAuthUser } from "@/lib/auth/server";
 import { orgAtivaDaApi } from "@/lib/auth/require-role";
 import { traduzir } from "@/lib/i18n/dicionario";
-import { CONVERSATION_TERMINAL_STATUSES } from "@/lib/schemas";
+import { CONVERSATION_STATUSES_DE_TODAS, CONVERSATION_TERMINAL_STATUSES } from "@/lib/schemas";
 import { orgTemAutomatico } from "@/lib/ai/agents/org-tem-automatico";
 import { comandosDaFila, comPreFiltroDoComando } from "@/lib/inbox/comando-da-conversa";
 import { aplicarMarcadores, modoDeEtiqueta } from "@/lib/inbox/marcador-da-conversa";
@@ -319,7 +319,10 @@ export async function GET(req: NextRequest): Promise<Response> {
           user.id,
         ))
       .not("status", "in", `(${CONVERSATION_TERMINAL_STATUSES.join(",")})`),
-    countExact(),
+    // "Todas" conta o que a aba lista: tudo menos o arquivo (ver
+    // `CONVERSATION_STATUSES_DE_TODAS`). Sem o filtro, o badge seguia contando
+    // as arquivadas que a lista já não mostra.
+    countExact().in("status", [...CONVERSATION_STATUSES_DE_TODAS]),
     // A aba "Fechadas" existia SEM número nenhum. Num inbox antigo, é o número
     // que diz o tamanho do arquivo — e a sua ausência fazia a aba parecer um
     // lugar vazio. Mesma fábrica: herda organização e filtros.

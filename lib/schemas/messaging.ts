@@ -379,6 +379,20 @@ export const CONVERSATION_TERMINAL_STATUSES = ["closed", "archived"] as const;
  */
 export const CONVERSATION_QUEUE_STATUSES = ["open", "pending"] as const;
 
+/**
+ * OS STATUS QUE A ABA "TODAS" MOSTRA: todos, menos `archived`.
+ *
+ * Arquivar existe para tirar a conversa da vista do dia a dia sem apagar nada
+ * (a aba Arquivadas guarda e desarquivar devolve). Com "Todas" sem filtro de
+ * status, a arquivada continuava lá e o número da aba não mudava: uma importação
+ * que abriu milhares de conversas vazias poluía o Inbox mesmo depois de
+ * arquivadas. Derivada do vocabulário do filtro para que um status novo entre
+ * em "Todas" sem ninguém lembrar desta linha.
+ */
+export const CONVERSATION_STATUSES_DE_TODAS = conversationStatusFiltroSchema.options.filter(
+  (s): s is Exclude<typeof s, "archived"> => s !== "archived",
+);
+
 export const listConversationsQuerySchema = z.object({
   /**
    * Um status, ou vários separados por vírgula (`?status=open,pending`).

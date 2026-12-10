@@ -17,6 +17,7 @@ import { useClaimConversation } from "@/hooks/inbox/useClaimConversation";
 import { useCloseConversation } from "@/hooks/inbox/useCloseConversation";
 import { useMarkAsRead } from "@/hooks/inbox/useMarkAsRead";
 import { gravarFiltrosLembrados, lerFiltrosLembrados } from "@/lib/inbox/filtros-lembrados";
+import { CONVERSATION_STATUSES_DE_TODAS } from "@/lib/schemas/messaging";
 import {
   useConversationsRealtime,
   type ConversationsFilters,
@@ -235,6 +236,9 @@ export function tabToFilter(
       // marcar alguém.
       return { pessoais: true };
     case "all":
+      // "Todas" é o histórico VIVO + fechado, sem o arquivo: a arquivada mora só
+      // na aba Arquivadas. Sem este filtro, arquivar não tirava nada da vista.
+      return { status: CONVERSATION_STATUSES_DE_TODAS };
     default:
       return {};
   }
