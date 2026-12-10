@@ -932,6 +932,18 @@ export const updateWebhookSourceSchema = createWebhookSourceSchema.partial().ext
     .url()
     .regex(/^https:\/\/([a-z0-9-]+\.)*(3c\.plus|3c\.fluxoti\.com)(\/api\/v1)?\/?$/i, "Use o endereço da API do 3C da empresa (https://<empresa>.3c.plus).")
     .nullish(),
+  /**
+   * Webhook do Kommo (fork, migration 8003): o subdomínio da conta
+   * (`<sub>.kommo.com`). Aceita "sub", "sub.kommo.com" ou a URL; a rota
+   * normaliza. `null` desliga o Kommo nesta fonte (junto com o token).
+   */
+  kommo_subdomain: z.string().min(1).max(200).nullish(),
+  /**
+   * O token de longa duração da integração privada do Kommo, em texto claro só
+   * nesta entrada. Write-only: a leitura devolve `has_kommo_token`. Cifrado por
+   * `encryptWebhookSecret`; sem chave mestra o PATCH recusa. `null` remove.
+   */
+  kommo_token: z.string().min(32).max(4000).nullish(),
 });
 
 export const createAutomationRuleSchema = z

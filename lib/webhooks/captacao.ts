@@ -53,7 +53,11 @@ export type MotivoDaRecusa =
   /** Formulário da Meta: a fonte dona da página está pausada. */
   | "lead_ads_fonte_pausada"
   /** Evento do 3C (fork): o `identifier` (cv-<id>) e o telefone não acharam negócio no funil da fonte. */
-  | "tres_c_lead_nao_encontrado";
+  | "tres_c_lead_nao_encontrado"
+  /** Webhook do Kommo (fork, 8003): a fonte não tem o token do Kommo ou ele é de outra conta. */
+  | "kommo_sem_token"
+  /** Webhook do Kommo: a busca do lead/contato na API do Kommo falhou. */
+  | "kommo_busca_falhou";
 
 /** O que a tela mostra para cada motivo, em português de gente. */
 export const MOTIVO_DA_RECUSA_LABEL: Record<MotivoDaRecusa, string> = {
@@ -79,6 +83,10 @@ export const MOTIVO_DA_RECUSA_LABEL: Record<MotivoDaRecusa, string> = {
     "A Meta avisou um lead da página desta fonte, mas a fonte está pausada. Reative-a para os próximos entrarem.",
   tres_c_lead_nao_encontrado:
     "O 3C avisou uma ligação tabulada, mas nenhum negócio do funil desta fonte tem esse identificador (cv-<id>) nem esse telefone. Nada foi criado: confira se o lead foi importado no funil e reenvie ou trate à mão.",
+  kommo_sem_token:
+    "O Kommo avisou um lead, mas esta fonte não tem o token do Kommo dessa conta. Cole o subdomínio e o token de longa duração na fonte para os próximos entrarem.",
+  kommo_busca_falhou:
+    "O Kommo avisou um lead, mas a busca do lead e do contato na API do Kommo não deu certo: o token pode ter sido revogado, o lead pode estar sem contato, ou o Kommo não respondeu.",
 };
 
 /**

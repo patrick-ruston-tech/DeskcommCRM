@@ -7,7 +7,7 @@
  * via event_log). Aceita JSON e form-urlencoded na mesma URL.
  */
 import { randomUUID } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -44,6 +44,12 @@ import {
 import { isElementorPayload, mapElementorPayload, type ElementorMapped } from "@/lib/webhooks/elementor";
 import { campanhasDoFieldMap, fonteDoTresC } from "@/lib/webhooks/tres-c";
 import { tratarEventoDoTresC } from "@/lib/webhooks/tres-c-evento";
+import {
+  buscarLeadNoKommo,
+  isKommoPayload,
+  lerAvisoDoKommo,
+  MAX_LEADS_POR_AVISO_DO_KOMMO,
+} from "@/lib/webhooks/kommo";
 import {
   motivoDaRecusaDaCriacao,
   origemDaPagina,
@@ -317,6 +323,24 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     status: "received",
     attempts: 0,
   });
+
+  // ─── KOMMO (fork, migration 8003) ────────────────────────────────────────
+  //
+  // O aviso do Kommo traz só ids (`leads[add][0][id]`, `account[subdomain]`).
+  // A fonte que tem o token do Kommo busca lead e contato na API v4 e reentra
+  // NESTA MESMA rota com um envio plano por lead (`nome`, `telefone`, `email`,
+  // `external_id = kommo:<sub>:<id>`), então deduplicação, funil, etapa e a
+  // regra de IA são exatamente as de qualquer outro envio. As colunas do Kommo
+  // são lidas só aqui, num select à parte: instalação sem a 8003 segue
+  // captando os outros formulários como antes.
+  if (isKommoPayload(payload)) {
+    return await captarAvisoDoKommo(req, ctx, admin, {
+      payload,
+      fonte: fonteDaCaptacao,
+      origem: origemDaCaptacao,
+      requestId,
+    });
+  }
 
   // Respondi manda `{ form: {...}, respondent: { answers: {...} } }` — dois
   // níveis aninhados que o mapeador genérico descarta por desenho (ele só lê
@@ -1582,4 +1606,91 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   );
 
   return respondWithLead(String(lead.id));
+}
+
+/**
+ * Um aviso do Kommo vira um envio plano POR LEAD, reentrando no `POST` desta
+ * rota com o mesmo token. Falha de busca (token revogado, Kommo fora) responde
+ * 502 para o Kommo repetir; o `external_id` garante que a repetição não duplica.
+ */
+async function captarAvisoDoKommo(
+  req: NextRequest,
+  ctx: RouteCtx,
+  admin: SupabaseClient,
+  args: {
+    payload: Record<string, unknown>;
+    fonte: { organizationId: string; webhookSourceId: string; sourceName: string };
+    origem: { remoteIp: string | null; userAgent: string | null; origin: string | null; requestId: string };
+    requestId: string;
+  },
+): Promise<NextResponse> {
+  const { payload, fonte, origem, requestId } = args;
+  const aviso = lerAvisoDoKommo(payload);
+
+  const { data: credencial, error: eCred } = await admin
+    .from("webhook_sources")
+    .select("kommo_subdomain, kommo_token_encrypted")
+    .eq("id", fonte.webhookSourceId)
+    .eq("organization_id", fonte.organizationId)
+    .maybeSingle();
+  const subdominio = (credencial?.kommo_subdomain as string | null | undefined) ?? null;
+  const cifrado = (credencial?.kommo_token_encrypted as string | null | undefined) ?? null;
+  const token = !eCred && subdominio && cifrado ? await decryptWebhookSecret(admin, cifrado) : null;
+
+  // Sem token, ou aviso de OUTRA conta do Kommo: nada entra, e a tela diz por quê.
+  if (!token || !subdominio || (aviso.subdominio !== null && aviso.subdominio !== subdominio)) {
+    await registrarCaptacao(admin, { ...fonte, ...origem, outcome: "recusado", rejectReason: "kommo_sem_token" });
+    return fail("unprocessable", "kommo_token_missing", 422, { requestId });
+  }
+  if (aviso.leadIds.length === 0) {
+    await registrarCaptacao(admin, { ...fonte, ...origem, outcome: "recusado", rejectReason: "sem_campo_mapeavel" });
+    return fail("invalid_request", "kommo_without_lead_id", 400, { requestId });
+  }
+
+  const ids = aviso.leadIds.slice(0, MAX_LEADS_POR_AVISO_DO_KOMMO);
+  if (aviso.leadIds.length > ids.length) {
+    logger.warn("[webhooks.in.kommo] aviso com leads demais; excedente ignorado", {
+      webhookSourceId: fonte.webhookSourceId,
+      recebidos: aviso.leadIds.length,
+      requestId,
+    });
+  }
+
+  const leadIds: string[] = [];
+  let falhou = false;
+  for (const leadId of ids) {
+    const busca = await buscarLeadNoKommo({ subdominio, token, leadId });
+    if (!busca.ok) {
+      falhou = true;
+      logger.warn("[webhooks.in.kommo] busca no Kommo falhou", {
+        webhookSourceId: fonte.webhookSourceId,
+        motivo: busca.motivo,
+        status: busca.status ?? null,
+        requestId,
+      });
+      await registrarCaptacao(admin, { ...fonte, ...origem, outcome: "recusado", rejectReason: "kommo_busca_falhou" });
+      continue;
+    }
+    const headers = new Headers(req.headers);
+    headers.set("content-type", "application/json");
+    headers.delete("content-length");
+    const interno = new NextRequest(req.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(busca.envio),
+    });
+    const res = await POST(interno, ctx);
+    if (res.status >= 500) falhou = true;
+    try {
+      const corpo = (await res.clone().json()) as { data?: { lead_id?: string } };
+      if (corpo?.data?.lead_id) leadIds.push(corpo.data.lead_id);
+    } catch {
+      /* corpo sem JSON: o desfecho já ficou registrado na captação */
+    }
+  }
+
+  if (falhou && leadIds.length === 0) {
+    return fail("upstream_error", "kommo_fetch_failed", 502, { requestId });
+  }
+  return ok({ lead_ids: leadIds }, { requestId });
 }

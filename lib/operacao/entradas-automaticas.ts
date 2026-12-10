@@ -65,6 +65,10 @@ export interface FonteVisivel {
    * `has_secret`, pelo mesmo motivo: é credencial que lê leads de uma página.
    */
   has_meta_page_token: boolean;
+  /** Webhook do Kommo (fork, 8003): a conta do Kommo cujo aviso esta fonte recebe. */
+  kommo_subdomain: string | null;
+  /** O token do Kommo existe? O valor nunca sai daqui. */
+  has_kommo_token: boolean;
   created_at: string;
   updated_at: string;
   last_change_actor_kind: string | null;
@@ -82,12 +86,15 @@ const COLUNAS =
   "id, organization_id, name, is_active, kind, path_token, default_pipeline_id, default_stage_id, " +
   "redirect_to, field_map, form_fields, last_received_at, secret_encrypted, created_at, updated_at, " +
   "last_change_actor_kind, last_change_at, authorize_ai_on_capture, update_existing_lead_on_capture, " +
-  "reuse_open_lead_on_capture, meta_page_id, meta_lead_retrieval, meta_page_token_encrypted";
+  "reuse_open_lead_on_capture, meta_page_id, meta_lead_retrieval, meta_page_token_encrypted, " +
+  "kommo_subdomain, kommo_token_encrypted";
 
 function semSegredo(linha: Record<string, unknown>): FonteVisivel {
-  const { secret_encrypted, meta_page_token_encrypted, ...resto } = linha;
+  const { secret_encrypted, meta_page_token_encrypted, kommo_token_encrypted, ...resto } = linha;
   return {
-    ...(resto as unknown as Omit<FonteVisivel, "has_secret" | "form_fields" | "has_meta_page_token">),
+    ...(resto as unknown as Omit<FonteVisivel, "has_secret" | "form_fields" | "has_meta_page_token" | "has_kommo_token">),
+    kommo_subdomain: (resto.kommo_subdomain as string | null | undefined) ?? null,
+    has_kommo_token: kommo_token_encrypted !== null && kommo_token_encrypted !== undefined,
     form_fields: Array.isArray(resto.form_fields) ? (resto.form_fields as WebhookFormField[]) : [],
     has_secret: secret_encrypted !== null,
     // Dois segredos, dois fatos: o da fonte (assinatura da captação pública) e o

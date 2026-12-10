@@ -16,6 +16,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { opcaoSemAssinatura } from "@/lib/webhooks/assinatura-autorizacao";
 import { decryptWebhookSecret, encryptWebhookSecret } from "@/lib/webhooks/secrets";
 import { paginaDoToken } from "@/lib/leads/lead-ads/respostas-na-meta";
+import { conferirTokenDoKommo, normalizarSubdominioDoKommo } from "@/lib/webhooks/kommo";
 import { traduzir } from "@/lib/i18n/dicionario";
 
 export const dynamic = "force-dynamic";
@@ -66,6 +67,10 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
     });
   }
 
+  // As colunas do Kommo (fork, 8003) só são lidas quando o corpo as toca (bloco
+  // do Kommo, abaixo): instalação sem a migration continua editando as fontes.
+  const tocaKommo = parsed.data.kommo_subdomain !== undefined || parsed.data.kommo_token !== undefined;
+
   const supabase = await createClient();
   const { data: existing, error: fetchErr } = await supabase
     .from("webhook_sources")
@@ -89,7 +94,8 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
   const tocaCredencialDaPagina =
     parsed.data.meta_page_id !== undefined ||
     parsed.data.meta_page_token !== undefined ||
-    parsed.data.meta_lead_retrieval !== undefined;
+    parsed.data.meta_lead_retrieval !== undefined ||
+    tocaKommo;
   // Fonte do 3C (fork): ligar a transcrição gasta IA da organização, e o token
   // da API do 3C é credencial. Mesmo portão de admin, mesmo escritor de servidor
   // (gatilho `trg_fonte_do_3c_so_pelo_servidor`, migration 8002).
@@ -127,8 +133,79 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
     secret: patchedSecret,
     meta_page_token: patchedPageToken,
     tres_c_api_token: patchedTresCToken,
+    kommo_subdomain: patchedKommoSub,
+    kommo_token: patchedKommoToken,
     ...restPatch
   } = parsed.data;
+
+  // ─── KOMMO (fork, 8002): subdomínio e token andam juntos ─────────────────
+  //
+  // Gravar exige os dois e a conferência na API do Kommo (`/api/v4/account`):
+  // token de outra conta não entra. Remover (`null` em qualquer um) limpa os
+  // dois. O token nunca volta na leitura (`has_kommo_token`).
+  const kommoPatch: Record<string, unknown> = {};
+  if (tocaKommo) {
+    if (patchedKommoSub === null || patchedKommoToken === null) {
+      kommoPatch.kommo_subdomain = null;
+      kommoPatch.kommo_token_encrypted = null;
+    } else {
+      const { data: kommoAtual, error: kommoErr } = await createAdminClient()
+        .from("webhook_sources")
+        .select("kommo_subdomain, kommo_token_encrypted")
+        .eq("id", id)
+        .eq("organization_id", activeOrg.orgId)
+        .maybeSingle();
+      if (kommoErr) return fail("internal_error", kommoErr.message, 500, { requestId });
+      const atual = (kommoAtual ?? {}) as { kommo_subdomain?: string | null; kommo_token_encrypted?: string | null };
+      const subdominio =
+        patchedKommoSub !== undefined ? normalizarSubdominioDoKommo(patchedKommoSub) : (atual.kommo_subdomain ?? null);
+      if (!subdominio) {
+        return fail(
+          "invalid_request",
+          t("Informe o subdomínio da conta do Kommo (o que vem antes de .kommo.com)."),
+          422,
+          { requestId },
+        );
+      }
+      const tokenEmClaro =
+        patchedKommoToken !== undefined
+          ? patchedKommoToken
+          : atual.kommo_token_encrypted
+            ? await decryptWebhookSecret(createAdminClient(), atual.kommo_token_encrypted)
+            : null;
+      if (!tokenEmClaro) {
+        return fail("token_required", t("Cole o token de longa duração do Kommo junto com o subdomínio."), 422, {
+          requestId,
+        });
+      }
+      const conferido = await conferirTokenDoKommo({ subdominio, token: tokenEmClaro });
+      if (!conferido.ok) {
+        return fail(
+          "kommo_token_unverified",
+          t(
+            "Não conseguimos confirmar este token com o Kommo. Confira o subdomínio e se o token de longa duração foi copiado inteiro e ainda vale.",
+          ),
+          422,
+          { requestId, details: { motivo: conferido.motivo } },
+        );
+      }
+      kommoPatch.kommo_subdomain = subdominio;
+      if (patchedKommoToken !== undefined) {
+        const enc = await encryptWebhookSecret(createAdminClient(), patchedKommoToken);
+        if (enc === null) {
+          return fail(
+            "encryption_unavailable",
+            t(
+              "Não foi possível guardar o token do Kommo com segurança: a chave de cifra desta instalação não está ativa. Quem administra o servidor resolve rodando o update.sh, que gera e ativa a chave.",
+            ),
+            422,
+            { requestId },
+          );
+        }
+        kommoPatch.kommo_token_encrypted = enc;
+      }
+    }
+  }
 
   // A BUSCA NÃO LIGA SEM TOKEN. A opção promete buscar as respostas; sem
   // credencial ela só produziria um `sem_token_da_pagina` por lead. A régua olha
@@ -207,6 +284,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
   // duas contas de "quem mexeu" divergiriam no primeiro ajuste (migration 0101).
   const patch: Record<string, unknown> = {
     ...restPatch,
+    ...kommoPatch,
     updated_at: new Date().toISOString(),
     ...autoriaDaMudanca({ type: "user", id: user.id, role: activeOrg.role }),
   };
@@ -311,6 +389,9 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       ...(patchedSecret !== undefined ? { secret_changed: true } : {}),
       ...(patchedPageToken !== undefined ? { meta_page_token_changed: true } : {}),
       ...(patchedTresCToken !== undefined ? { tres_c_api_token_changed: true } : {}),
+      ...(tocaKommo
+        ? { kommo_subdomain: kommoPatch.kommo_subdomain ?? null, kommo_token_changed: patchedKommoToken !== undefined }
+        : {}),
     },
   });
 
@@ -320,6 +401,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
     secret_encrypted: encAfter,
     meta_page_token_encrypted: pageTokenAfter,
     tres_c_api_token_encrypted: tresCTokenAfter,
+    kommo_token_encrypted: kommoTokenAfter,
     ...updatedPublic
   } = updated as Record<string, unknown>;
   return ok(
@@ -328,6 +410,7 @@ export async function PATCH(req: NextRequest, ctx: RouteCtx): Promise<Response> 
       has_secret: encAfter !== null,
       has_meta_page_token: pageTokenAfter !== null && pageTokenAfter !== undefined,
       has_tres_c_api_token: tresCTokenAfter !== null && tresCTokenAfter !== undefined,
+      has_kommo_token: kommoTokenAfter !== null && kommoTokenAfter !== undefined,
     },
     { requestId },
   );
