@@ -41,7 +41,17 @@ export function escolherAbertura(config: ConfiguracaoDoChat, indice: number): Ab
 }
 
 export type ResultadoDaAbertura =
-  | { status: "aberta" | "ja_aberta"; conversationId: string }
+  | {
+      status: "aberta" | "ja_aberta";
+      conversationId: string;
+      /**
+       * A abertura recém-gravada, no MESMO formato do evento do fluxo (`{ id, texto, em }`).
+       * A janela a mostra na hora: o sinal ao vivo disparado de dentro desta rota pública se
+       * perdia e a abertura só chegava na varredura de 30 s, depois de o visitante digitar.
+       * O fluxo depois traz a mesma linha, e a janela a ignora pelo `id`.
+       */
+      mensagem?: { id: string; texto: string; em: string };
+    }
   | { status: "recusada"; motivo: "sem_abertura" | "agente_indisponivel" };
 
 export async function abrirConversaPeloBotao(
@@ -99,7 +109,7 @@ export async function abrirConversaPeloBotao(
     [conversationId, p.organizationId],
   );
 
-  await sendMessageHandler(
+  const enviada = await sendMessageHandler(
     admin,
     {
       organization_id: p.organizationId,
@@ -119,5 +129,9 @@ export async function abrirConversaPeloBotao(
     >[2],
   );
 
-  return { status: "aberta", conversationId };
+  return {
+    status: "aberta",
+    conversationId,
+    mensagem: { id: enviada.id, texto: abertura.texto, em: enviada.sent_at },
+  };
 }

@@ -607,6 +607,17 @@
             // primeira fala do visitante fica DEPOIS dela na tela. Se o fluxo atrasar,
             // libera em 15 s para ninguém ficar sem campo.
             estado.aguardandoAbertura = true;
+            // A rota devolve a abertura gravada: mostra já, sem esperar o fluxo (que a
+            // traz depois e é ignorada pelo id). Sem ela, o fluxo ou o prazo liberam.
+            var aberta = r.corpo && r.corpo.data ? r.corpo.data.mensagem : null;
+            if (aberta && typeof aberta.id === "string" && typeof aberta.texto === "string") {
+              if (recebidos[aberta.id] !== true) {
+                recebidos[aberta.id] = true;
+                mostrarResposta(aberta);
+              }
+              liberarCampoDaAbertura();
+              return;
+            }
             agendar(liberarCampoDaAbertura, 15000);
             return;
           }

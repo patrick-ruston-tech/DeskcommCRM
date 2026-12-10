@@ -50,7 +50,7 @@ beforeEach(() => {
   ordem.length = 0;
   enviar.mockReset().mockImplementation(async () => {
     ordem.push("envio");
-    return { id: "m-1" };
+    return { id: "m-1", sent_at: "2026-12-10T22:30:00.000Z" };
   });
   consulta.mockReset().mockImplementation(async () => {
     ordem.push("inicio_do_atendimento");
@@ -82,7 +82,12 @@ describe("configuração das aberturas", () => {
 describe("abrirConversaPeloBotao", () => {
   it("prende a conversa no agente e envia o texto fixo como saída", async () => {
     const r = await abrirConversaPeloBotao(adminCom([]), BASE as never);
-    expect(r).toEqual({ status: "aberta", conversationId: "conversa-1" });
+    // A rota devolve a abertura no formato do evento do fluxo, para a janela mostrar na hora.
+    expect(r).toEqual({
+      status: "aberta",
+      conversationId: "conversa-1",
+      mensagem: { id: "m-1", texto: CONFIG.aberturas[0]!.texto, em: "2026-12-10T22:30:00.000Z" },
+    });
     expect(transferir).toHaveBeenCalledWith(expect.anything(), {
       organizationId: "org-1",
       conversationId: "conversa-1",

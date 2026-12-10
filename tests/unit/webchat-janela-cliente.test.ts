@@ -1009,6 +1009,32 @@ data: {"id":"a1","texto":"Oi, aqui é a Ari","em":"2026-12-10T20:00:00Z"}
     expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(true);
   });
 
+  it("aberturas: a abertura devolvida pela rota aparece na hora, antes do campo, e o fluxo não a repete", async () => {
+    const aberta = { id: "a1", texto: "Oi, aqui é a Ari", em: "2026-12-10T20:00:00Z" };
+    let fluxos = 0;
+    const evento = `event: mensagem
+data: ${JSON.stringify(aberta)}
+
+`;
+    const r = roteador({
+      abertura: () => json(201, { data: { status: "aberta", mensagem: aberta } }),
+      eventos: () => Promise.resolve(stream((fluxos += 1) >= 2 ? [evento] : [])),
+    });
+    const { agendados } = await abrirJanela(r.fn, COM_ABERTURAS as never, {}, JSON.stringify(COM_ABERTURAS), COM_ABERTURAS);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    botoesDeAbertura()[0]!.click();
+    await esperarTudo();
+    expect(temTexto("Oi, aqui é a Ari")).toBe(true);
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(true);
+    expect(agendados.some((a) => a.ms === 15000)).toBe(false);
+    // o fluxo traz a mesma linha depois: não duplica
+    agendados.find((a) => a.ms === 1000)!.fn();
+    await esperarTudo();
+    const vezes = (document.body.textContent ?? "").split("Oi, aqui é a Ari").length - 1;
+    expect(vezes).toBe(1);
+  });
+
   it("aberturas: se a abertura não chegar, o campo aparece em 15 s", async () => {
     const r = roteador();
     const { agendados } = await abrirJanela(r.fn, COM_ABERTURAS as never, {}, JSON.stringify(COM_ABERTURAS), COM_ABERTURAS);

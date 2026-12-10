@@ -76,7 +76,13 @@ export async function POST(req: Request) {
     });
     if (resultado.status === "recusada") return fail("validation_failed", "Dados inválidos.", 422);
 
-    return ok({ status: resultado.status }, { status: 201 });
+    return ok(
+      {
+        status: resultado.status,
+        ...(resultado.status === "aberta" && resultado.mensagem ? { mensagem: resultado.mensagem } : {}),
+      },
+      { status: 201 },
+    );
   } catch (erro) {
     logger.error("webchat: erro na rota pública de abertura", { rota: "abertura", ...descreverErro(erro) });
     return fail("internal_error", "Internal error.", 500);
