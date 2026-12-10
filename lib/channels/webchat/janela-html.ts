@@ -86,6 +86,8 @@ function montarCsp(origens: string[]): string {
     "form-action 'none'",
     "default-src 'self'",
     "connect-src 'self'",
+    // `https:` cobre a URL assinada do Storage, de onde vem a imagem que o atendente ou a IA
+    // manda na conversa (o anexo do evento). Sem ela a imagem não desenha na janela.
     "img-src 'self' https: data:",
     "style-src 'self' 'unsafe-inline'",
     "script-src 'self'",

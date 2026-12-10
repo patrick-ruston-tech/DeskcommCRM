@@ -79,6 +79,14 @@ describe("montarJanela: política de conteúdo", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).toContain("connect-src 'self'");
   });
+
+  it("img-src libera https (a URL assinada do Storage, do anexo de imagem) sem abrir script nem conexão", () => {
+    const { csp } = janela();
+    const img = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("img-src"));
+    expect(img).toBe("img-src 'self' https: data:");
+    expect(csp).not.toMatch(/script-src[^;]*https:/);
+    expect(csp).not.toMatch(/connect-src[^;]*https:/);
+  });
 });
 
 /** Luminância relativa WCAG de um hex #rrggbb. Só para o teste medir o lado do texto. */
