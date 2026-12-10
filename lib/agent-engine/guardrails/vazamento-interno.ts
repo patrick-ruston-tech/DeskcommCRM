@@ -55,7 +55,7 @@ import { TOOL_CATALOG, catalogEntry } from '@/lib/mcp/tools/catalog';
 import { CHANNEL_CAPABILITIES } from '@/lib/channels/capabilities';
 
 /** Categoria da regra que pegou o termo — vai ao trace (rótulo nosso, nunca o corpo). */
-export type CategoriaVazamento = 'snake_case' | 'tool' | 'papel' | 'arquitetura' | 'erro_cru';
+export type CategoriaVazamento = 'snake_case' | 'tool' | 'papel' | 'arquitetura' | 'erro_cru' | 'bastidor';
 
 export interface VazamentoInterno {
   achou: boolean;
@@ -223,7 +223,18 @@ const RE_ARQUIVO_DE_CODIGO = new RegExp(
   'g',
 );
 
+/**
+ * (E) BASTIDOR DO ATENDIMENTO (fork) — o resumo da ligação vira nota interna e
+ * memória do lead. A IA pode usar o CONTEÚDO, nunca a ORIGEM: "a equipe anotou",
+ * "consta na anotação", "nota interna" contam ao cliente que existe um registro
+ * dele por trás da conversa. Caça só a forma de bastidor (verbo/substantivo de
+ * anotação e "equipe registrou"), nunca "registro"/"nota" soltos, que são
+ * palavras do negócio (nota fiscal, registro do imóvel).
+ */
+const RE_BASTIDOR = /\banotou\b|\banotac(?:ao|oes)\b|\bnotas? internas?\b|\bequipe registrou\b/g;
+
 const REGRAS: ReadonlyArray<RegraTexto> = [
+  { categoria: 'bastidor', re: RE_BASTIDOR },
   { categoria: 'arquitetura', re: alternacao([...PALAVRAS_ARQUITETURA, ...PROVIDERES_DE_CANAL]) },
   { categoria: 'papel', re: alternacao(PALAVRAS_PAPEL) },
   { categoria: 'papel', rotulo: 'admin', re: RE_ADMIN },

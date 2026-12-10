@@ -356,6 +356,47 @@ describe("devolver o atendimento ao agente", () => {
     expect(checkpoint!.valores.next_action).toBe("Confirmar o CNPJ da empresa.");
   });
 
+  it("a nota de resumo da ligação (sistema) não vira 'a equipe anotou' na volta: ela já é memória do lead", async () => {
+    const cap = novaCaptura();
+    const res = await retomar(
+      cenarioComAtendimentoHumano({
+        notas: [
+          {
+            body: "📞 Resumo da ligação 3C de 09/12 às 11h33 (Arielle): Quer ver a planta antes de decidir.",
+            created_by_name: "Resumo da ligação 3C",
+            created_at: "2026-08-04T12:30:00Z",
+          },
+        ],
+      }),
+      cap,
+    );
+    expect(res.ok).toBe(true);
+    const resumo = String(cap.inserts.find((i) => i.tabela === "lead_checkpoints")!.valores.rolling_summary);
+    expect(resumo).toContain("Aprovei 15% de desconto");
+    expect(resumo).not.toContain("anotou");
+    expect(resumo).not.toContain("Quer ver a planta");
+  });
+
+  it("só a nota de resumo da ligação, sem pessoa: não inventa checkpoint de retomada", async () => {
+    const cap = novaCaptura();
+    const res = await retomar(
+      cenarioComAtendimentoHumano({
+        chamados: [],
+        eventosDeChamado: [],
+        notas: [
+          {
+            body: "📞 Resumo da ligação 3C de 09/12 às 11h33 (Arielle): Quer ver a planta.",
+            created_by_name: "Resumo da ligação 3C",
+            created_at: "2026-08-04T12:30:00Z",
+          },
+        ],
+      }),
+      cap,
+    );
+    expect(res.ok).toBe(true);
+    expect(cap.inserts.find((i) => i.tabela === "lead_checkpoints")).toBeUndefined();
+  });
+
   it("sem rastro humano nenhum não inventa checkpoint de retomada", async () => {
     const cap = novaCaptura();
     const res = await retomar(

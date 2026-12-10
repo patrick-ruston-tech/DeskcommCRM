@@ -43,6 +43,7 @@ import type { EventRow, HandlerResult } from "@/lib/event-log/dispatcher";
 import { buildLeadActivityRow } from "@/lib/leads/activity-emitter";
 import { logger } from "@/lib/logger";
 import { marcadorDaChamada } from "@/lib/webhooks/tres-c";
+import type { DesfechoDaNota, EntradaDaNota } from "@/lib/webhooks/tres-c-nota-da-ligacao";
 
 export const EVENTO_TRANSCRICAO_DO_TRES_C = "tres_c.transcricao_pedida";
 export const CHAVE_DO_CONSUMIDOR = "tres_c_transcricao";
@@ -104,6 +105,8 @@ export interface PedidoDeTranscricao {
   gravada: boolean | null;
   tabulacao: string | null;
   categoria: string;
+  /** Nome do agente do 3C que ligou (vai no cabeçalho da nota). Pedidos antigos não têm. */
+  agente?: string | null;
 }
 
 export function lerPedido(payload: Record<string, unknown> | null | undefined): PedidoDeTranscricao | null {
@@ -122,6 +125,7 @@ export function lerPedido(payload: Record<string, unknown> | null | undefined): 
     gravada: typeof payload.gravada === "boolean" ? payload.gravada : null,
     tabulacao: s(payload.tabulacao),
     categoria: s(payload.categoria) ?? "nao_mapeada",
+    agente: s(payload.agente),
   };
 }
 
@@ -343,6 +347,11 @@ export interface DepsDaTranscricao {
     requestId?: string;
     metadata: Record<string, unknown>;
   }) => Promise<void>;
+  /**
+   * A nota interna com o resumo na conversa do lead (`tres-c-nota-da-ligacao.ts`).
+   * Opcional: sem ela, só a atividade no card. Nunca lança.
+   */
+  anotarNaConversa?: (e: EntradaDaNota) => Promise<DesfechoDaNota>;
 }
 
 export type DesfechoDaTranscricao =
@@ -406,6 +415,24 @@ export async function processarPedidoDeTranscricao(row: EventRow, deps: DepsDaTr
     return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "retry", retry_at: quando.toISOString(), detail: motivo };
   };
 
+  /** A nota na conversa, se a dependência existe. Nunca derruba o resumo. */
+  const anotar = async (resumo: string): Promise<DesfechoDaNota | null> => {
+    if (!deps.anotarNaConversa) return null;
+    try {
+      return await deps.anotarNaConversa({
+        organizationId: orgId,
+        leadId: pedido.lead_id,
+        contactId: pedido.contact_id,
+        chamadaId: pedido.chamada_id,
+        agente: pedido.agente ?? null,
+        resumo,
+        criadoEm,
+      });
+    } catch {
+      return "nota_nao_gravada";
+    }
+  };
+
   // 1 · A chave da fonte ainda está ligada? (pode ter sido desligada depois do pedido)
   const { data: linhaDaFonte, error: errFonte } = await deps.admin
     .from("webhook_sources")
@@ -428,13 +455,17 @@ export async function processarPedidoDeTranscricao(row: EventRow, deps: DepsDaTr
   const idDaNota = idDaAnotacao(orgId, pedido.chamada_id);
   const { data: existentes } = await deps.admin
     .from("crm_lead_activities")
-    .select("id")
+    .select("id, payload")
     .eq("organization_id", orgId)
     .eq("source_module", MODULO_DA_ANOTACAO)
     .eq("source_id", idDaNota)
     .limit(1);
   if (Array.isArray(existentes) && existentes.length > 0) {
-    return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "ok", detail: "ja_resumida" };
+    // O resumo já existe: sem gastar IA, garante a nota (reenvio do evento = backfill da nota).
+    const jaFeito = (existentes[0] as { payload?: { resumo_da_ligacao?: unknown } | null }).payload;
+    const resumoExistente = typeof jaFeito?.resumo_da_ligacao === "string" ? jaFeito.resumo_da_ligacao : "";
+    const nota = resumoExistente ? await anotar(resumoExistente) : null;
+    return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "ok", detail: nota ? `ja_resumida:${nota}` : "ja_resumida" };
   }
 
   if (pedido.gravada === false) return desistir("nao_gravada");
@@ -513,13 +544,18 @@ export async function processarPedidoDeTranscricao(row: EventRow, deps: DepsDaTr
   const { error: errInsert } = await deps.admin.from("crm_lead_activities").insert(linha);
   if (errInsert) {
     if ((errInsert as { code?: string }).code === "23505") {
-      return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "ok", detail: "ja_resumida" };
+      const nota = await anotar(texto);
+      return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "ok", detail: nota ? `ja_resumida:${nota}` : "ja_resumida" };
     }
     logger.error("[tres-c.transcricao] a anotação não foi gravada", { organizationId: orgId, chamadaId: pedido.chamada_id, error: errInsert.message });
     return { consumer_key: CHAVE_DO_CONSUMIDOR, status: "error", detail: "anotacao_nao_gravada" };
   }
 
+  // 7 · A nota interna na conversa (depois do card; falha aqui não desfaz o resumo).
+  const nota = await anotar(texto);
+
   await auditar("resumida", {
+    nota_da_conversa: nota,
     modelo_transcricao: MODELO_DE_TRANSCRICAO,
     modelo_resumo: MODELO_DO_RESUMO,
     custo_transcricao_cents: transcricao.custoCents ?? null,

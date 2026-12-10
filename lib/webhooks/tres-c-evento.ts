@@ -468,6 +468,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
             chamada_id: lido.chamadaId!,
             gravacao: lido.gravacao,
             gravada: lido.gravada,
+            agente: lido.agente,
             tabulacao: lido.qualificacao.nome,
             categoria,
           })

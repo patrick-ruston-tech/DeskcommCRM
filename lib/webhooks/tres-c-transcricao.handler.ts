@@ -17,6 +17,7 @@ import { apiTranscriptionProvider } from "@/lib/messaging/media/transcription";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { env } from "@/lib/env";
 import { decryptWebhookSecret } from "@/lib/webhooks/secrets";
+import { criarNotaDaLigacao } from "@/lib/webhooks/tres-c-nota-da-ligacao";
 import {
   CHAVE_DO_CONSUMIDOR,
   EVENTO_TRANSCRICAO_DO_TRES_C,
@@ -76,6 +77,7 @@ export function depsReais(): DepsDaTranscricao {
       return { texto: r.text ?? "", custoCents: null };
     },
     audit: (e) => audit(e),
+    anotarNaConversa: (e) => criarNotaDaLigacao(admin, e),
   };
 }
 

@@ -21,6 +21,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { textoLegivelDeMencao } from "@/lib/notifications/mentions";
 
+import { ehNotaDaLigacao } from "./memoria-da-ligacao";
+
 /** O que a pessoa decidiu num chamado, na linguagem de quem vai ler. */
 export interface DecisaoHumana {
   chamadoId: string;
@@ -145,7 +147,11 @@ export async function lerContinuidadeHumana(
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
     .limit(LIMITE_POR_SUPERFICIE);
+  // A nota de resumo de ligação (worker do 3C) não é ação de uma pessoa: o
+  // conteúdo dela já entrou no checkpoint do lead quando nasceu, como memória
+  // de contexto. Aqui ela viraria "a equipe anotou internamente" e um roteiro.
   const notas = ((notesData ?? []) as NoteRow[])
+    .filter((n) => !ehNotaDaLigacao(n.created_by_name))
     .map((n) => ({ autor: n.created_by_name, texto: textoLegivelDeMencao(n.body), quando: n.created_at }))
     .reverse();
 
