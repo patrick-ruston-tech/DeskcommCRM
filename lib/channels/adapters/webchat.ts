@@ -45,11 +45,23 @@ export const webchatAdapter: ChannelAdapter = {
   },
 
   async send(envelope: OutboundEnvelope): Promise<{ externalId: string | null }> {
+    if (envelope.kind === "image" || envelope.kind === "document") {
+      // Imagem e documento: o arquivo já está no Storage, gravado pelo handler na
+      // linha da mensagem. Quem entrega é o stream de eventos, que assina o
+      // caminho na hora (`lib/channels/webchat/eventos.ts`). Aqui só se confere
+      // que há mídia no envelope, para não aceitar um anexo vazio.
+      if (!envelope.media?.url) {
+        throw new Error(`webchat_media_missing: ${envelope.kind} sem arquivo.`);
+      }
+      return { externalId: `wc:out:${randomId()}` };
+    }
     if (envelope.kind !== "text") {
-      // Mídia do chat não existe na F1. Recusar nomeando o motivo é melhor que
-      // mandar a legenda e perder o anexo em silêncio.
+      // Vídeo, áudio, contato, figurinha e o resto: a janela não sabe mostrar.
+      // Recusar nomeando o motivo é melhor que mandar a legenda e perder o anexo
+      // em silêncio. Vídeo fica de fora de propósito: arquivo grande num chat de
+      // site, e a CSP da janela não libera `media-src` de fora.
       throw new Error(
-        `webchat_media_not_supported: este canal ainda não envia ${envelope.kind} (fora da F1 do chat no site).`,
+        `webchat_media_not_supported: este canal não envia ${envelope.kind} (o chat no site entrega texto, imagem e documento).`,
       );
     }
     if (!envelope.body || envelope.body.trim().length === 0) {

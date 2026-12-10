@@ -68,7 +68,28 @@
     alignSelf: "flex-start",
   };
 
+  /** URL de anexo aceita: https, ou http só no loopback (Storage local de desenvolvimento). */
+  var URL_DE_ANEXO = /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?\/)\S+$/i;
+  var LIMITE_NOME_ANEXO = 255;
+  var TEXTO_ANEXO_INDISPONIVEL = "Arquivo indisponível.";
+  var TEXTO_IMAGEM_SEM_NOME = "Imagem enviada";
+  var TEXTO_DOCUMENTO_SEM_NOME = "Documento";
+  var TEXTO_ABRIR = "Abrir / baixar: ";
+
   /* ---------- funções puras (testadas) ---------- */
+
+  /**
+   * O anexo de uma resposta, validado: `{ tipo, url, nome }` ou null. Só `imagem` e `documento`,
+   * só URL https (o Storage assina com a origem pública). O nome é rótulo: vai para a tela como
+   * texto e é cortado em 255 caracteres.
+   */
+  function lerAnexo(bruto) {
+    if (!bruto || typeof bruto !== "object") return null;
+    if (bruto.tipo !== "imagem" && bruto.tipo !== "documento") return null;
+    if (typeof bruto.url !== "string" || !URL_DE_ANEXO.test(bruto.url)) return null;
+    var nome = typeof bruto.nome === "string" ? bruto.nome.trim().slice(0, LIMITE_NOME_ANEXO) : "";
+    return { tipo: bruto.tipo, url: bruto.url, nome: nome };
+  }
 
   /** Só o que a página de fora manda, aparado e cortado em 200 caracteres por valor. */
   function normalizarContexto(dados) {
@@ -397,6 +418,30 @@
       linha.appendChild(span);
     }
     return linha;
+  }
+
+  /**
+   * O anexo dentro da linha da resposta. Imagem: `img` com alt e tamanho máximo, dentro de um
+   * link que abre o arquivo em outra aba. Documento: link "Abrir / baixar" com o nome. Tudo por
+   * propriedade do DOM (src, href, textContent), nunca por HTML montado.
+   */
+  function criarAnexo(doc, anexo) {
+    var link = criar(doc, "a", "msg-anexo", null);
+    link.href = anexo.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    if (anexo.tipo === "imagem") {
+      var img = criar(doc, "img", "msg-imagem", null);
+      img.src = anexo.url;
+      img.alt = anexo.nome || TEXTO_IMAGEM_SEM_NOME;
+      img.loading = "lazy";
+      estilo(img, { display: "block", maxWidth: "100%", maxHeight: "240px", borderRadius: "8px" });
+      link.appendChild(img);
+      return link;
+    }
+    link.textContent = TEXTO_ABRIR + (anexo.nome || TEXTO_DOCUMENTO_SEM_NOME);
+    estilo(link, { display: "inline-block", color: "inherit", fontWeight: "600", wordBreak: "break-word" });
+    return link;
   }
 
   function montarInterface(doc) {
@@ -932,7 +977,23 @@
     }
 
     function mostrarResposta(dados) {
-      adicionarLinha(criarLinha(doc, "atendente", dados.texto, horaLocal(dados.em)));
+      var linha = criarLinha(doc, "atendente", dados.texto, horaLocal(dados.em));
+      var texto = linha.querySelector(".msg-texto");
+      var anexo = lerAnexo(dados.anexo);
+      var extra = null;
+      if (anexo) {
+        extra = criarAnexo(doc, anexo);
+      } else if (dados.anexo !== undefined || dados.anexo_indisponivel === true) {
+        // O arquivo já não existe (retenção) ou não pôde ser assinado: diz, em vez de sumir.
+        extra = criar(doc, "p", "msg-anexo-indisponivel", TEXTO_ANEXO_INDISPONIVEL);
+        estilo(extra, { margin: "0", fontStyle: "italic", color: "#6b7280" });
+      }
+      if (extra) {
+        linha.insertBefore(extra, texto);
+        // Anexo sem legenda: sem parágrafo vazio embaixo.
+        if (!dados.texto && texto) linha.removeChild(texto);
+      }
+      adicionarLinha(linha);
       if (pai && typeof pai.postMessage === "function") pai.postMessage({ tipo: "resposta" }, "*");
     }
 
@@ -1105,6 +1166,7 @@
       aceitarMensagemDoPai: aceitarMensagemDoPai,
       montarMensagem: montarMensagem,
       lerEventos: lerEventos,
+      lerAnexo: lerAnexo,
       validarColeta: validarColeta,
       normalizarContexto: normalizarContexto,
       iniciar: iniciar,

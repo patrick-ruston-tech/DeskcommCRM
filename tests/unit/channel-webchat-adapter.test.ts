@@ -42,10 +42,41 @@ describe("webchatAdapter.send", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("mídia é recusada nomeando o tipo, como o Telegram", async () => {
-    await expect(webchatAdapter.send({ ...ENVELOPE, kind: "image" })).rejects.toThrow(
-      /webchat_media_not_supported/,
+  it("imagem e documento são aceitos sem rede, com o id próprio do canal", async () => {
+    const fetchSpy = vi.fn(() => {
+      throw new Error("o chat não deve falar com terceiro");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const media = { url: "https://storage.example.com/assinada", mime: "application/pdf", filename: "book.pdf" };
+
+    const doc = await webchatAdapter.send({ ...ENVELOPE, kind: "document", body: undefined, media });
+    const img = await webchatAdapter.send({
+      ...ENVELOPE,
+      kind: "image",
+      body: "",
+      media: { ...media, mime: "image/jpeg", caption: "Fachada" },
+    });
+
+    expect(doc.externalId).toMatch(/^wc:out:[0-9a-f-]{36}$/);
+    expect(img.externalId).toMatch(/^wc:out:[0-9a-f-]{36}$/);
+    expect(img.externalId).not.toBe(doc.externalId);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("imagem ou documento sem arquivo no envelope é recusado", async () => {
+    await expect(webchatAdapter.send({ ...ENVELOPE, kind: "image" })).rejects.toThrow(/webchat_media_missing/);
+    await expect(webchatAdapter.send({ ...ENVELOPE, kind: "document" })).rejects.toThrow(
+      /webchat_media_missing/,
     );
+  });
+
+  it("vídeo, áudio e contato seguem recusados nomeando o tipo, como o Telegram", async () => {
+    const media = { url: "https://storage.example.com/assinada", mime: "video/mp4" };
+    for (const kind of ["video", "audio", "contact"] as const) {
+      await expect(webchatAdapter.send({ ...ENVELOPE, kind, media })).rejects.toThrow(
+        new RegExp(`webchat_media_not_supported: .*${kind}`),
+      );
+    }
   });
 
   it("corpo vazio não vira mensagem em branco", async () => {
