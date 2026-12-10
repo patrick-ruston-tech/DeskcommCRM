@@ -88,12 +88,30 @@ export async function abrirConversaPeloBotao(
     }
   }
 
+  // O histórico que o agente lê só traz as ENVIADAS desde `service_started_at`
+  // (get-lead-context), e o campo só nascia na primeira mensagem do visitante,
+  // DEPOIS da abertura: o modelo nunca via a abertura e se apresentava de novo
+  // (print do Gabriel, 10/12). O episódio passa a começar na criação da conversa;
+  // a primeira recebida mantém o valor (`coalesce` em fn_service_begin).
+  await getRequestPool().query(
+    `update conversations set service_started_at = coalesce(service_started_at, created_at)
+      where id = $1 and organization_id = $2`,
+    [conversationId, p.organizationId],
+  );
+
   await sendMessageHandler(
     admin,
     {
       organization_id: p.organizationId,
-      // Texto fixo da configuração, disparado pelo clique: autoria de regra, não do modelo.
-      actor: { type: "webhook_source", id: `webchat-abertura:${p.channelSessionId}`, agent_id: abertura.agent_id },
+      // Texto fixo da configuração, disparado pelo clique. A AUTORIA é do agente
+      // (`textoEscritoPelaIA`): a linha sai `sent_via = 'ai'` com o nome dele, e o
+      // modelo lê a abertura como fala SUA no histórico, não como "Automação".
+      actor: {
+        type: "webhook_source",
+        id: `webchat-abertura:${p.channelSessionId}`,
+        agent_id: abertura.agent_id,
+        textoEscritoPelaIA: true,
+      },
       requestId: `webchat-abertura:${conversationId}`,
     },
     { conversation_id: conversationId, type: "text", body: abertura.texto } as Parameters<

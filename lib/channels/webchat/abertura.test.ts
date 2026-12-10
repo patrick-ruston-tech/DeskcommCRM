@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const garantir = vi.fn();
 const transferir = vi.fn();
 const enviar = vi.fn();
+const consulta = vi.fn();
+const ordem: string[] = [];
 
 vi.mock("./ingest", () => ({ garantirConversaDoVisitante: (...a: unknown[]) => garantir(...a) }));
 vi.mock("@/app/api/v1/messages/_handler", () => ({ sendMessageHandler: (...a: unknown[]) => enviar(...a) }));
-vi.mock("@/lib/agent-engine/db/request-pool", () => ({ getRequestPool: () => ({}) }));
+vi.mock("@/lib/agent-engine/db/request-pool", () => ({ getRequestPool: () => ({ query: (...a: unknown[]) => consulta(...a) }) }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/agent-engine/agent/transferir-agente", () => {
   class TransferenciaDeAgenteRecusada extends Error {
@@ -45,7 +47,15 @@ const BASE = { organizationId: "org-1", channelSessionId: "canal-1", visitanteId
 beforeEach(() => {
   garantir.mockReset().mockResolvedValue({ contactId: "contato-1", conversationId: "conversa-1" });
   transferir.mockReset().mockResolvedValue({});
-  enviar.mockReset().mockResolvedValue({ id: "m-1" });
+  ordem.length = 0;
+  enviar.mockReset().mockImplementation(async () => {
+    ordem.push("envio");
+    return { id: "m-1" };
+  });
+  consulta.mockReset().mockImplementation(async () => {
+    ordem.push("inicio_do_atendimento");
+    return { rows: [] };
+  });
 });
 
 describe("configuração das aberturas", () => {
@@ -80,8 +90,22 @@ describe("abrirConversaPeloBotao", () => {
       motivo: "regra_de_automacao",
     });
     const [, ctx, entrada] = enviar.mock.calls[0]!;
-    expect(ctx.actor).toEqual({ type: "webhook_source", id: "webchat-abertura:canal-1", agent_id: AGENTE });
+    expect(ctx.actor).toEqual({
+      type: "webhook_source",
+      id: "webchat-abertura:canal-1",
+      agent_id: AGENTE,
+      textoEscritoPelaIA: true,
+    });
     expect(entrada).toEqual({ conversation_id: "conversa-1", type: "text", body: CONFIG.aberturas[0]!.texto });
+  });
+
+  it("a abertura entra no histórico do agente: o atendimento começa ANTES do envio, na criação da conversa", async () => {
+    await abrirConversaPeloBotao(adminCom([]), BASE as never);
+    expect(ordem).toEqual(["inicio_do_atendimento", "envio"]);
+    const [sql, params] = consulta.mock.calls[0]!;
+    expect(String(sql)).toMatch(/service_started_at\s*=\s*coalesce\(service_started_at,\s*created_at\)/);
+    expect(String(sql)).toMatch(/organization_id\s*=\s*\$2/);
+    expect(params).toEqual(["conversa-1", "org-1"]);
   });
 
   it("conversa que já tem mensagem não abre de novo", async () => {
@@ -89,6 +113,7 @@ describe("abrirConversaPeloBotao", () => {
     expect(r.status).toBe("ja_aberta");
     expect(transferir).not.toHaveBeenCalled();
     expect(enviar).not.toHaveBeenCalled();
+    expect(consulta).not.toHaveBeenCalled();
   });
 
   it("botão inexistente é recusado sem criar nada", async () => {
