@@ -139,6 +139,7 @@ async function turno(
   pool: never,
   log: ReturnType<typeof logFalso>,
   elegibilidade: { permite: boolean; motivo: string },
+  fraseDoAviso: string | null = null,
 ): Promise<void> {
   (decidirElegibilidadeDaConversa as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
     permite: elegibilidade.permite,
@@ -179,6 +180,7 @@ async function turno(
         historyTokenWindow: 1000,
         handoffKeywords: [],
         filtroDePalavraChave: null,
+        fraseDoAviso,
       },
       routerId: null,
       intentName: null,
@@ -247,6 +249,19 @@ describe("turno REAL — o teto do visitante anônimo pede contato e passa para 
 
     // O turno encerrou (não chegou ao modelo).
     expect(mensagensDeLog(log).some((m) => m.includes("turno pulado"))).toBe(true);
+  });
+
+  it("a frase própria do agente (aviso_de_handoff) vale no teto do anônimo (Macro, 10/12)", async () => {
+    const log = logFalso();
+    const pool = poolCom(
+      [texto("outbound", "Oi! Como posso ajudar?", 0), texto("inbound", "tem o book?", 3)],
+      texto("inbound", "tem o book?", 3),
+    );
+    const frase = "Perfeito! Um dos nossos consultores segue com você por aqui.";
+    await turno(pool, log, { permite: false, motivo: "teto_do_visitante_anonimo" }, frase);
+    const opts = mocks.aviso.mock.calls[0]?.[2] as { motivo: string; fraseConfigurada: string | null };
+    expect(opts.motivo).toBe("teto_do_visitante_anonimo");
+    expect(opts.fraseConfigurada).toBe(frase);
   });
 
   it("aviso que falha NÃO impede a passagem para a equipe", async () => {

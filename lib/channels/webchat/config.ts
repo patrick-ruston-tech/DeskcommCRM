@@ -105,6 +105,26 @@ export const configuracaoDoChatSchema = z
      */
     respostas_rapidas: z.array(z.string().trim().min(1).max(80)).max(5).optional(),
     /**
+     * Aberturas pelo botão (chat de teste da Macro, 10/12). Cada botão escolhe o agente de IA que
+     * ABRE a conversa: o clique grava a mensagem de abertura (texto fixo, sem modelo) como saída
+     * do agente e prende a conversa nele (`transferirAgenteDaConversa`). Com aberturas, cada carga
+     * da janela é um visitante novo. O agente precisa ser membro do roteador ativo da conexão.
+     * O `texto` e o `agent_id` nunca vão para a página: a janela recebe só os rótulos.
+     */
+    aberturas: z
+      .array(
+        z
+          .object({
+            botao: z.string().trim().min(1).max(80),
+            agent_id: z.string().uuid(),
+            texto: z.string().trim().min(1).max(500),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(5)
+      .optional(),
+    /**
      * Teto de respostas da IA para visitante anônimo (F4). Inteiro de 1 a 200; a entrada fora
      * disso é recusada (422). Ausente = padrão 20, aplicado por `tetoDoAnonimoDoCanal`, que também
      * trata um valor já gravado e inválido como 20: nunca "sem teto". Quem deixa telefone ou

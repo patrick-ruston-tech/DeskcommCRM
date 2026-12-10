@@ -169,6 +169,29 @@ export async function ingerirMensagemDoChat(
 }
 
 /**
+ * O contato e a conversa deste visitante, SEM gravar mensagem de entrada (abertura pelo botão).
+ * Mesmos caminhos da ingestão (`lerContatoVivo`, `upsertContact`, `upsertConversation`), então a
+ * primeira mensagem que o visitante digitar cai na MESMA conversa e continua sendo a "primeira"
+ * (sem entrada ainda): o aceite e os dados seguem gravados por `ingerirMensagemDoChat`.
+ */
+export async function garantirConversaDoVisitante(
+  admin: SupabaseClient,
+  p: { organizationId: string; channelSessionId: string; visitanteId: string },
+): Promise<{ contactId: string; conversationId: string }> {
+  const identity = `webchat:${p.channelSessionId}:${p.visitanteId}`;
+  const contactId =
+    (await lerContatoVivo(admin, p.organizationId, identity)) ??
+    (await upsertContact(admin, p.organizationId, identity));
+  const conversationId = await upsertConversation(admin, {
+    organizationId: p.organizationId,
+    contactId,
+    channelSessionId: p.channelSessionId,
+    visitanteId: p.visitanteId,
+  });
+  return { contactId, conversationId };
+}
+
+/**
  * O `metadata` da primeira mensagem: o aceite e a página de origem, só o que veio.
  * Sem nenhum dos dois, `undefined` — a mensagem sai sem metadata, como antes.
  */

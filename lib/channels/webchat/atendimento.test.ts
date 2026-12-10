@@ -125,18 +125,35 @@ describe("decidirAtendimento", () => {
 });
 
 describe("carregarAtendimento", () => {
-  /** Dublê encadeado do supabase-js: `.from().select().eq()...` e `await` no fim. */
-  function supabaseStub(resposta: { data: unknown; error: { message: string } | null }) {
-    const chain: Record<string, unknown> = {};
-    const eq = vi.fn(() => chain);
-    const select = vi.fn((_colunas: string) => chain);
-    Object.assign(chain, {
-      select,
-      eq,
-      then: (ok: (v: unknown) => unknown, falha: (e: unknown) => unknown) =>
-        Promise.resolve(resposta).then(ok, falha),
+  /**
+   * Dublê encadeado do supabase-js: `.from().select().eq().in()...` e `await` no fim. A primeira
+   * leitura de `ai_agent_versions` devolve `resposta`; as outras tabelas (e a segunda leitura de
+   * `ai_agent_versions`, a do roteador) saem de `outras`, ou vazias.
+   */
+  function supabaseStub(
+    resposta: { data: unknown; error: { message: string } | null },
+    outras: Record<string, { data: unknown; error: { message: string } | null }> = {},
+  ) {
+    const eq = vi.fn();
+    const select = vi.fn();
+    const chamadas: Record<string, number> = {};
+    const from = vi.fn((tabela: string) => {
+      chamadas[tabela] = (chamadas[tabela] ?? 0) + 1;
+      const chave = chamadas[tabela] === 1 ? tabela : `${tabela}#${chamadas[tabela]}`;
+      const r =
+        chave === "ai_agent_versions" ? resposta : (outras[chave] ?? { data: [], error: null });
+      const chain: Record<string, unknown> = {};
+      eq.mockImplementation(() => chain);
+      select.mockImplementation((_colunas: string) => chain);
+      Object.assign(chain, {
+        select,
+        eq,
+        in: () => chain,
+        then: (ok: (v: unknown) => unknown, falha: (e: unknown) => unknown) =>
+          Promise.resolve(r).then(ok, falha),
+      });
+      return chain;
     });
-    const from = vi.fn(() => chain);
     return { admin: { from } as never, from, eq, select };
   }
 
@@ -212,6 +229,49 @@ describe("carregarAtendimento", () => {
     expect(from).toHaveBeenCalledWith("ai_agent_versions");
     expect(eq).toHaveBeenCalledWith("organization_id", ORG);
     expect(eq).toHaveBeenCalledWith("channel_session_id", CONEXAO);
+  });
+
+  it("conexão atendida por roteador: usa os agentes do roteador ativo, não sem_agente (10/12)", async () => {
+    const { admin, from } = supabaseStub(
+      { data: [], error: null },
+      {
+        ai_routers: { data: [{ id: "roteador-1", fallback_agent_id: "agente-1" }], error: null },
+        ai_router_members: { data: [{ agent_id: "agente-2" }], error: null },
+        ai_agents: {
+          data: [
+            { id: "agente-1", published_version_id: "v-1", paused_at: null, archived_at: null, priority: 0, created_at: "2026-01-01T00:00:00Z" },
+            { id: "agente-2", published_version_id: "v-2", paused_at: null, archived_at: null, priority: 0, created_at: "2026-01-02T00:00:00Z" },
+          ],
+          error: null,
+        },
+        "ai_agent_versions#2": { data: [{ id: "v-1", trigger_config: {} }, { id: "v-2", trigger_config: {} }], error: null },
+      },
+    );
+    const estado = await carregarAtendimento(admin, ORG, CONEXAO, TERCA_22H);
+    expect(from).toHaveBeenCalledWith("ai_routers");
+    expect(estado).toEqual({ estado: "aberto", abreEm: null, aviso: null });
+  });
+
+  it("roteador com a janela do agente fechada = fechado", async () => {
+    const { admin } = supabaseStub(
+      { data: [], error: null },
+      {
+        ai_routers: { data: [{ id: "roteador-1", fallback_agent_id: "agente-1" }], error: null },
+        ai_agents: {
+          data: [{ id: "agente-1", published_version_id: "v-1", paused_at: null, archived_at: null, priority: 0, created_at: "2026-01-01T00:00:00Z" }],
+          error: null,
+        },
+        "ai_agent_versions#2": { data: [{ id: "v-1", trigger_config: JANELA }], error: null },
+      },
+    );
+    const estado = await carregarAtendimento(admin, ORG, CONEXAO, TERCA_22H);
+    expect(estado.estado).toBe("fechado");
+  });
+
+  it("sem versão no canal e sem roteador ativo = sem_agente", async () => {
+    const { admin } = supabaseStub({ data: [], error: null });
+    const estado = await carregarAtendimento(admin, ORG, CONEXAO, TERCA_22H);
+    expect(estado.estado).toBe("sem_agente");
   });
 
   it("o embed de ai_agents nomeia a FK (são duas, e sem a dica o PostgREST devolve PGRST201)", async () => {

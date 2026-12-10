@@ -172,6 +172,8 @@ export function montarJanela(entrada: EntradaDaJanela): JanelaMontada {
     autoAbrirSegundos: config.auto_abrir_segundos ?? 0,
     som: config.som ?? false,
     respostasRapidas: config.respostas_rapidas ?? [],
+    // Só os rótulos: o texto da abertura e o agente ficam no servidor.
+    aberturas: (config.aberturas ?? []).map((a) => a.botao),
   };
 
   const html = `<!doctype html>

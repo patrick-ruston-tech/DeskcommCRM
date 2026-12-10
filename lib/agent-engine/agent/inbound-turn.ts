@@ -3261,6 +3261,9 @@ async function executarTurnoDoAgente(
         },
         {
           motivo: 'teto_do_visitante_anonimo',
+          // A frase do agente (#3725) vale também no teto do anônimo: sem ela, o visitante lia
+          // "Deixe seu telefone ou e-mail... sua conversa entrou na fila" no meio da venda (Macro, 10/12).
+          fraseConfigurada: agente?.fraseDoAviso ?? null,
           channel: (deps.channel ?? ((p: pg.Pool) => new WahaChannelAdapter(p,
             agente ? { ...deps.crmCfg, agentActorId: agente.agentId } : deps.crmCfg)))(pool),
           origem: tipoDeEnvio(eTurnoDeResposta(liveJob())),
