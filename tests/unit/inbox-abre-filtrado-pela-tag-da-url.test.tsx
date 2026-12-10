@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CONVERSATION_STATUSES_DE_TODAS } from "@/lib/schemas/messaging";
+
 /**
  * O INBOX ABRE FILTRADO PELA ETIQUETA DA URL (#1891).
  *
@@ -101,9 +103,10 @@ describe("inbox aberto pelo link do relatório Por etiqueta", () => {
     await waitFor(() => expect(pedidosDaLista().length).toBeGreaterThan(0));
     for (const qs of pedidosDaLista()) {
       expect(qs.getAll("tag")).toEqual(["vip"]);
-      // A aba Todas não recorta: nem o comando da Fila, nem status.
+      // A aba Todas não recorta pelo comando da Fila. Status, só o do arquivo:
+      // pede todos menos `archived` (a arquivada mora na aba Arquivadas).
       expect(qs.get("comando")).toBeNull();
-      expect(qs.get("status")).toBeNull();
+      expect(qs.get("status")?.split(",")).toEqual([...CONVERSATION_STATUSES_DE_TODAS]);
     }
   });
 
