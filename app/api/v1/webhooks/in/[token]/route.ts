@@ -46,6 +46,7 @@ import { campanhasDoFieldMap, fonteDoTresC } from "@/lib/webhooks/tres-c";
 import { tratarEventoDoTresC } from "@/lib/webhooks/tres-c-evento";
 import {
   buscarLeadNoKommo,
+  funisDoKommoDoFieldMap,
   isKommoPayload,
   lerAvisoDoKommo,
   MAX_LEADS_POR_AVISO_DO_KOMMO,
@@ -336,6 +337,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   if (isKommoPayload(payload)) {
     return await captarAvisoDoKommo(req, ctx, admin, {
       payload,
+      funis: funisDoKommoDoFieldMap(source.field_map),
       fonte: fonteDaCaptacao,
       origem: origemDaCaptacao,
       requestId,
@@ -1619,13 +1621,16 @@ async function captarAvisoDoKommo(
   admin: SupabaseClient,
   args: {
     payload: Record<string, unknown>;
+    /** `field_map.kommo_funis`: só estes funis do Kommo entram; `null` = todos. */
+    funis: string[] | null;
     fonte: { organizationId: string; webhookSourceId: string; sourceName: string };
     origem: { remoteIp: string | null; userAgent: string | null; origin: string | null; requestId: string };
     requestId: string;
   },
 ): Promise<NextResponse> {
-  const { payload, fonte, origem, requestId } = args;
+  const { payload, funis, fonte, origem, requestId } = args;
   const aviso = lerAvisoDoKommo(payload);
+  let ignorados = 0;
 
   const { data: credencial, error: eCred } = await admin
     .from("webhook_sources")
@@ -1671,6 +1676,12 @@ async function captarAvisoDoKommo(
       await registrarCaptacao(admin, { ...fonte, ...origem, outcome: "recusado", rejectReason: "kommo_busca_falhou" });
       continue;
     }
+    // Lead de outro funil do Kommo (o webhook da conta avisa TODOS): não entra
+    // e não vira linha em "Leads recebidos" — seria ruído de cada lead da conta.
+    if (funis && (busca.funil === null || !funis.includes(busca.funil))) {
+      ignorados += 1;
+      continue;
+    }
     const headers = new Headers(req.headers);
     headers.set("content-type", "application/json");
     headers.delete("content-length");
@@ -1692,5 +1703,5 @@ async function captarAvisoDoKommo(
   if (falhou && leadIds.length === 0) {
     return fail("upstream_error", "kommo_fetch_failed", 502, { requestId });
   }
-  return ok({ lead_ids: leadIds }, { requestId });
+  return ok({ lead_ids: leadIds, ignorados_por_funil: ignorados }, { requestId });
 }

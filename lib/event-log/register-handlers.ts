@@ -44,6 +44,7 @@ import { cobrancaSinalHandler } from "@/lib/cobranca/sinal.handler";
 import { reenvioDesaceleradoHandler } from "@/lib/messaging/reenvio-desacelerado.handler";
 import { registerHandler } from "@/lib/event-log/dispatcher";
 import { tresCTranscricaoHandler } from "@/lib/webhooks/tres-c-transcricao.handler";
+import { kommoEtapaHandler } from "@/lib/webhooks/kommo-etapa.handler";
 
 let _registered = false;
 
@@ -119,6 +120,9 @@ export function ensureHandlersRegistered(): void {
   // Transcrição e resumo da ligação do 3C (fork): sai por rede de terceiro (3C
   // e OpenAI) e consome um evento só dela, então a posição não atrasa ninguém.
   registerHandler(tresCTranscricaoHandler);
+  // Etapa do Manhattan → etapa do Kommo (fork): sai por rede de terceiro e só
+  // age em card que veio do Kommo com etapa mapeada na fonte.
+  registerHandler(kommoEtapaHandler);
   // Penúltimo, pelo MESMO critério do último: o aviso ao suporte sai por rede de
   // terceiro (o transporte de WhatsApp) e nunca pode atrasar quem escreve no
   // banco — inclusive o `followupGatilhoCasoHandler`, que consome o MESMO evento

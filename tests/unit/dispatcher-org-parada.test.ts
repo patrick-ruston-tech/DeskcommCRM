@@ -61,6 +61,7 @@ import { mediaDeriveHandler } from "@/workers/media-derive-worker.handler";
 import { mediaPersistHandler } from "@/workers/media-persist-worker.handler";
 import { ragIndexerHandler } from "@/workers/rag-indexer.handler";
 import { tresCTranscricaoHandler } from "@/lib/webhooks/tres-c-transcricao.handler";
+import { kommoEtapaHandler } from "@/lib/webhooks/kommo-etapa.handler";
 import { nuvemshopOrderHandler } from "@/workers/nuvemshop-order.handler";
 
 const RODA: EventHandler[] = [
@@ -121,6 +122,8 @@ const PULA: EventHandler[] = [
   agenteDaEtapaHandler,
   // Transcrição da ligação do 3C (fork): IA paga e rede de terceiro.
   tresCTranscricaoHandler,
+  // Etapa de volta ao Kommo (fork): escrita em CRM de terceiro.
+  kommoEtapaHandler,
 ];
 
 const PREFIXO_DE_TESTE = "teste-org-parada";
