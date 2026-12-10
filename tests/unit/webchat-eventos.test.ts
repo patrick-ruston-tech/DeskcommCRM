@@ -567,16 +567,57 @@ describe("GET /api/v1/webchat/eventos — anexo de imagem e documento", () => {
     expect(estado(10)).toBe("delivered");
   });
 
-  it("falha ao assinar não derruba o stream: o anexo sai indisponível e as outras mensagens saem", async () => {
+  it("falha passageira ao assinar não perde o anexo: fica `sent`, segura a ordem e sai na leitura seguinte", async () => {
     h.assinaturaFalha = true;
     h.tabelas.messages!.push(
       midia(10, { type: "image", media_storage_path: `${ORG}/${CONV}/out-1.jpg` }),
       midia(11, { type: "text", body: "depois do anexo" }),
     );
 
+    expect((await lidos()).map((e) => e.dados.id)).toEqual([id(2)]);
+    expect(estado(10)).toBe("sent");
+    expect(estado(11)).toBe("sent");
+
+    h.assinaturaFalha = false;
+    const depois = await lidos();
+    expect(depois.map((e) => e.dados.id)).toEqual([id(10), id(11)]);
+    expect(depois[0]!.dados).toHaveProperty("anexo");
+    expect(estado(10)).toBe("delivered");
+  });
+
+  it("falha ao assinar mensagem antiga (passou o prazo) sai como indisponível e não trava a fila", async () => {
+    h.assinaturaFalha = true;
+    h.tabelas.messages!.push(
+      midia(10, {
+        type: "image",
+        media_storage_path: `${ORG}/${CONV}/out-1.jpg`,
+        created_at: "2026-11-20T11:00:10.000+00:00",
+      }),
+    );
+
     const lista = await lidos();
-    expect(lista.map((e) => e.dados.id)).toEqual([id(2), id(10), id(11)]);
-    expect(lista[1]!.dados).toMatchObject({ anexo_indisponivel: true });
+    expect(lista.map((e) => e.dados.id)).toEqual([id(10), id(2)]);
+    expect(lista[0]!.dados).toMatchObject({ anexo_indisponivel: true });
+    expect(estado(10)).toBe("delivered");
+  });
+
+  it("envio só por media_url (fora do Storage) sai com essa URL se for https, sem assinar", async () => {
+    h.tabelas.messages!.push(
+      midia(10, {
+        type: "image",
+        media_url: "https://cdn.exemplo.com.br/foto.jpg",
+        media_mime: "image/jpeg",
+        metadata: { media_filename: "foto.jpg" },
+      }),
+      midia(11, { type: "document", media_url: "http://cdn.exemplo.com.br/x.pdf" }),
+    );
+
+    const porId = new Map((await lidos()).map((e) => [e.dados.id, e.dados]));
+    expect(porId.get(id(10))).toMatchObject({
+      anexo: { tipo: "imagem", nome: "foto.jpg", mime: "image/jpeg", url: "https://cdn.exemplo.com.br/foto.jpg" },
+    });
+    expect(porId.get(id(11))).toMatchObject({ anexo_indisponivel: true });
+    expect(h.assinaturas).toEqual([]);
   });
 
   it("vídeo e áudio `sent` não saem pelo stream (o adapter já os recusa no envio)", async () => {

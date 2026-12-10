@@ -21,9 +21,16 @@
  * Storage, de vida curta, gerada na hora de emitir: o servidor não baixa o arquivo, só assina.
  * O custo por stream continua o de antes (uma assinatura por anexo entregue, não por leitura).
  * O caminho só é assinado se estiver sob `<organização>/<conversa>/` desta própria conversa:
- * o cliente é de service role e ignoraria a RLS do Storage. Sem caminho (apagado pela retenção)
- * ou com caminho fora da conversa, a mensagem sai com `anexo_indisponivel: true` e sem URL; o
- * stream não quebra por causa dela.
+ * o cliente é de service role e ignoraria a RLS do Storage.
+ *
+ * Envio só por `media_url` (automação, follow-up, catálogo, encaminhamento: o arquivo não está no
+ * nosso Storage) sai com essa URL, se for https: ela já passou pela guarda anti-SSRF do envio.
+ *
+ * Sem arquivo (a retenção anula caminho E `media_url`) ou com caminho fora da conversa, a
+ * mensagem sai com `anexo_indisponivel: true` e sem URL; o stream não quebra por causa dela.
+ * Falha PASSAGEIRA ao assinar não perde o anexo: a mensagem fica `sent` e a leitura seguinte
+ * tenta de novo, até `PRAZO_PARA_RETENTAR_ASSINATURA_MS` depois de criada; passado o prazo,
+ * sai como indisponível, para a fila do visitante não travar.
  *
  * O cliente é de service role: toda consulta filtra `organization_id` e `conversation_id` à mão.
  */
@@ -42,6 +49,10 @@ const LIMITE_POR_LEITURA = 50;
 const BUCKET_DE_MIDIA = "whatsapp-media";
 /** Os tipos de saída que a janela sabe mostrar. Vídeo, áudio e contato o adapter já recusa. */
 const TIPOS_ENTREGUES = ["text", "image", "document"];
+/** Até quanto tempo depois de criada a mensagem uma falha de assinatura é tentada de novo. */
+const PRAZO_PARA_RETENTAR_ASSINATURA_MS = 5 * 60_000;
+/** `media_url` de fora que a janela pode abrir: só https. */
+const URL_HTTPS = /^https:\/\/\S+$/i;
 
 export interface ConversaDoVisitanteParams {
   organizationId: string;
@@ -77,6 +88,8 @@ export async function conversaDoVisitante(
 export interface MidiaDaSaida {
   tipo: "imagem" | "documento";
   caminho: string | null;
+  /** URL de fora (envio só por `media_url`), usada quando não há caminho no Storage. */
+  urlExterna: string | null;
   mime: string | null;
   nome: string | null;
 }
@@ -123,7 +136,7 @@ export async function lerSaidasNovas(
 ): Promise<SaidaParaEntregar[]> {
   const { data, error } = await admin
     .from("messages")
-    .select("id, type, body, created_at, media_storage_path, media_mime, metadata")
+    .select("id, type, body, created_at, media_storage_path, media_url, media_mime, metadata")
     .eq("organization_id", p.organizationId)
     .eq("conversation_id", p.conversationId)
     .eq("direction", "outbound")
@@ -140,6 +153,7 @@ export async function lerSaidasNovas(
     body: string | null;
     created_at: string;
     media_storage_path?: string | null;
+    media_url?: string | null;
     media_mime?: string | null;
     metadata?: unknown;
   }>;
@@ -150,6 +164,7 @@ export async function lerSaidasNovas(
       saida.midia = {
         tipo: l.type === "image" ? "imagem" : "documento",
         caminho,
+        urlExterna: l.media_url ?? null,
         mime: l.media_mime ?? null,
         // O nome que o atendente ou o material deu (#4457); sem ele, o fim do caminho.
         nome: nomeOriginalDaMensagem(l.metadata) ?? (caminho ? caminho.split("/").pop() || null : null),
@@ -162,6 +177,8 @@ export async function lerSaidasNovas(
 export interface MontarEventoParams {
   organizationId: string;
   conversationId: string;
+  /** Agora, em milissegundos: decide se uma falha de assinatura ainda é tentada de novo. */
+  agoraMs: number;
 }
 
 /**
@@ -169,21 +186,26 @@ export interface MontarEventoParams {
  * por `VALIDADE_DO_LINK_DE_MIDIA_S` e põe a URL no `anexo`. Documento com nome sai com
  * `download=<nome>`, para o arquivo salvo levar o nome certo, e não o basename aleatório do bucket.
  *
- * Nunca lança: caminho ausente, fora desta conversa ou falha de assinatura viram
- * `anexo_indisponivel`, e a legenda ainda sai.
+ * Nunca lança. Sem arquivo ou com caminho fora desta conversa: `anexo_indisponivel`, e a legenda
+ * ainda sai. Falha ao assinar: `null` (não emita agora, tente na próxima leitura) enquanto a
+ * mensagem é recente; depois do prazo, `anexo_indisponivel`.
  */
 export async function montarEvento(
   admin: SupabaseClient,
   p: MontarEventoParams,
   saida: SaidaParaEntregar,
-): Promise<EventoDeSaida> {
+): Promise<EventoDeSaida | null> {
   const evento: EventoDeSaida = { id: saida.id, texto: saida.texto, em: saida.em };
   const midia = saida.midia;
   if (!midia) return evento;
 
   const caminho = midia.caminho;
   if (caminho === null || caminho === "") {
-    evento.anexo_indisponivel = true;
+    if (midia.urlExterna !== null && URL_HTTPS.test(midia.urlExterna)) {
+      evento.anexo = { tipo: midia.tipo, nome: midia.nome, mime: midia.mime, url: midia.urlExterna };
+    } else {
+      evento.anexo_indisponivel = true;
+    }
     return evento;
   }
   // Posse antes de assinar: o cliente é de service role e assinaria o objeto de qualquer org.
@@ -213,7 +235,12 @@ export async function montarEvento(
           : data.signedUrl,
     };
   } catch {
-    logger.error("webchat: não consegui assinar o anexo da resposta", { rota: "eventos" });
+    const criadaEm = Date.parse(saida.em);
+    if (Number.isFinite(criadaEm) && p.agoraMs - criadaEm < PRAZO_PARA_RETENTAR_ASSINATURA_MS) {
+      logger.warn("webchat: falha ao assinar o anexo; tento de novo na próxima leitura", { rota: "eventos" });
+      return null;
+    }
+    logger.error("webchat: não consegui assinar o anexo da resposta; saiu como indisponível", { rota: "eventos" });
     evento.anexo_indisponivel = true;
   }
   return evento;
@@ -312,10 +339,12 @@ export function abrirFluxoDeEventos(p: AbrirFluxoParams): ReadableStream<Uint8Ar
             for (const m of novas) {
               const evento = await montarEvento(
                 p.admin,
-                { organizationId: p.organizationId, conversationId: conversaId },
+                { organizationId: p.organizationId, conversationId: conversaId, agoraMs: relogio() },
                 m,
               );
-              if (parado) break;
+              // `null`: falha passageira ao assinar. Para aqui, sem marcar, para manter a ordem; a
+              // próxima leitura tenta de novo.
+              if (parado || evento === null) break;
               if (!emitir(`event: mensagem\ndata: ${JSON.stringify(evento)}\n\n`)) {
                 break;
               }
