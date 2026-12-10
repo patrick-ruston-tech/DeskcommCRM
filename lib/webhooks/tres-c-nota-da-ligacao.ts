@@ -51,18 +51,20 @@ export function instanteDaChamada(chamadaId: string, reserva: Date): Date {
   return d;
 }
 
-/** "DD/MM" e "HHhMM" no horário de Brasília. */
+/** Brasília sem horário de verão desde 2019: UTC-3 fixo. */
+const FUSO_DE_BRASILIA_MS = -3 * 60 * 60 * 1000;
+
+/**
+ * "DD/MM" e "HHhMM" no horário de Brasília. Montado à mão, sem `Intl` com
+ * idioma fixo: o texto vai na nota (dado), não é data formatada para quem lê.
+ */
 export function dataEHoraDeBrasilia(d: Date): { data: string; hora: string } {
-  const partes = new Intl.DateTimeFormat("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(d);
-  const p = (t: string) => partes.find((x) => x.type === t)?.value ?? "00";
-  return { data: `${p("day")}/${p("month")}`, hora: `${p("hour")}h${p("minute")}` };
+  const b = new Date(d.getTime() + FUSO_DE_BRASILIA_MS);
+  const dois = (n: number) => String(n).padStart(2, "0");
+  return {
+    data: `${dois(b.getUTCDate())}/${dois(b.getUTCMonth() + 1)}`,
+    hora: `${dois(b.getUTCHours())}h${dois(b.getUTCMinutes())}`,
+  };
 }
 
 const ROTULOS = /^(interesse|bant|obje[cç][õo]es|pr[óo]ximo passo)\s*:\s*/i;
