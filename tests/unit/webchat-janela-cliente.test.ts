@@ -986,6 +986,39 @@ describe("janela no DOM", () => {
     expect(chamada!.init.headers?.Authorization).toBe("Bearer T1");
     expect(corposDeMensagens(r.chamadas)).toHaveLength(0);
     expect(document.querySelector(".aberturas")).toBeNull();
+  });
+
+  it("aberturas: o campo só aparece quando a abertura do agente chega pelo fluxo (a fala do visitante fica depois)", async () => {
+    let fluxos = 0;
+    const evento = `event: mensagem
+data: {"id":"a1","texto":"Oi, aqui é a Ari","em":"2026-12-10T20:00:00Z"}
+
+`;
+    const r = roteador({ eventos: () => Promise.resolve(stream((fluxos += 1) >= 2 ? [evento] : [])) });
+    const { agendados } = await abrirJanela(r.fn, COM_ABERTURAS as never, {}, JSON.stringify(COM_ABERTURAS), COM_ABERTURAS);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    botoesDeAbertura()[0]!.click();
+    await esperarTudo();
+    expect(document.querySelector(".aberturas")).toBeNull();
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(false);
+    // o fluxo reconecta e traz a abertura
+    agendados.find((a) => a.ms === 1000)!.fn();
+    await esperarTudo();
+    expect(temTexto("Oi, aqui é a Ari")).toBe(true);
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(true);
+  });
+
+  it("aberturas: se a abertura não chegar, o campo aparece em 15 s", async () => {
+    const r = roteador();
+    const { agendados } = await abrirJanela(r.fn, COM_ABERTURAS as never, {}, JSON.stringify(COM_ABERTURAS), COM_ABERTURAS);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    botoesDeAbertura()[0]!.click();
+    await esperarTudo();
+    expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(false);
+    agendados.find((a) => a.ms === 15000)!.fn();
+    await esperarTudo();
     expect(estaVisivel(document.querySelector(".rodape form")!)).toBe(true);
   });
 
