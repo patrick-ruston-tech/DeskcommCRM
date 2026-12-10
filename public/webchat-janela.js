@@ -603,9 +603,11 @@
             estado.aberturaFeita = true;
             if (containerAberturas) containerAberturas.remove();
             containerAberturas = null;
-            mostrarStatus("");
-            estilo(ui.form, { display: "flex" });
-            ui.texto.focus();
+            // O campo só aparece quando a abertura do agente chega pelo fluxo: assim a
+            // primeira fala do visitante fica DEPOIS dela na tela. Se o fluxo atrasar,
+            // libera em 15 s para ninguém ficar sem campo.
+            estado.aguardandoAbertura = true;
+            agendar(liberarCampoDaAbertura, 15000);
             return;
           }
           if (r.status === 401) {
@@ -634,6 +636,15 @@
           mostrarStatus("Sem conexão. Tente de novo.");
         },
       );
+    }
+
+    /** Mostra o campo de digitar depois que a abertura do agente aparece (ou no prazo). */
+    function liberarCampoDaAbertura() {
+      if (!estado.aguardandoAbertura) return;
+      estado.aguardandoAbertura = false;
+      mostrarStatus("");
+      estilo(ui.form, { display: "flex" });
+      ui.texto.focus();
     }
 
     /** Mostra os botões de respostas rápidas antes da primeira mensagem. */
@@ -1092,6 +1103,7 @@
       if (recebidos[dados.id] === true) return;
       recebidos[dados.id] = true;
       mostrarResposta(dados);
+      if (estado.aguardandoAbertura) liberarCampoDaAbertura();
     }
 
     /** Fluxo de respostas. Fechar em ~60 s é normal: reconecta sem alarde. Erro: espera crescente. */
