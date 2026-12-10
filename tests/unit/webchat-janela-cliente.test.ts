@@ -28,6 +28,7 @@ interface Modulo {
     aoEvento: (ev: { evento: string; dados: string }) => void,
   ) => Promise<void>;
   iniciar: (opcoes: Record<string, unknown>) => unknown;
+  lerAnexo: (bruto: unknown) => { tipo: string; url: string; nome: string } | null;
 }
 
 // import.meta.url não é um file: dentro do jsdom; a raiz do repositório é o cwd do vitest.
@@ -1096,5 +1097,116 @@ describe("janela no DOM", () => {
 
     const [primeira] = corposDeMensagens(r.chamadas);
     expect(primeira!.contexto).toEqual({ utm: { utm_campaign: "natal" } });
+  });
+});
+
+describe("lerAnexo", () => {
+  it("aceita imagem e documento com URL https", () => {
+    expect(modulo.lerAnexo({ tipo: "imagem", url: "https://s.example.com/a.jpg?token=t", nome: " foto.jpg " })).toEqual({
+      tipo: "imagem",
+      url: "https://s.example.com/a.jpg?token=t",
+      nome: "foto.jpg",
+    });
+    expect(modulo.lerAnexo({ tipo: "documento", url: "https://s.example.com/b.pdf" })).toEqual({
+      tipo: "documento",
+      url: "https://s.example.com/b.pdf",
+      nome: "",
+    });
+  });
+
+  it("recusa tipo desconhecido, URL javascript:, data:, http de fora e valor que não é objeto", () => {
+    expect(modulo.lerAnexo({ tipo: "video", url: "https://s.example.com/v.mp4" })).toBeNull();
+    expect(modulo.lerAnexo({ tipo: "documento", url: "javascript:alert(1)" })).toBeNull();
+    expect(modulo.lerAnexo({ tipo: "imagem", url: "data:image/png;base64,AAAA" })).toBeNull();
+    expect(modulo.lerAnexo({ tipo: "imagem", url: "http://s.example.com/a.jpg" })).toBeNull();
+    expect(modulo.lerAnexo("https://s.example.com/a.jpg")).toBeNull();
+    expect(modulo.lerAnexo(null)).toBeNull();
+  });
+});
+
+describe("janela no DOM: anexo da resposta", () => {
+  beforeEach(() => {
+    document.body.textContent = "";
+  });
+
+  afterEach(() => {
+    document.body.textContent = "";
+  });
+
+  async function respostas(dados: Record<string, unknown>) {
+    const r = roteador({}, [`event: mensagem
+data: ${JSON.stringify(dados)}
+
+`]);
+    await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    await esperarTudo();
+  }
+
+  it("imagem aparece inline com alt e tamanho máximo, dentro de link seguro, com a legenda", async () => {
+    await respostas({
+      id: "r1",
+      texto: "Fachada",
+      em: "2026-11-21T10:00:00Z",
+      anexo: { tipo: "imagem", nome: "fachada.jpg", mime: "image/jpeg", url: "https://s.example.com/f.jpg?token=t" },
+    });
+
+    const img = document.querySelector(".msg-atendente img.msg-imagem") as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute("src")).toBe("https://s.example.com/f.jpg?token=t");
+    expect(img.alt).toBe("fachada.jpg");
+    expect(img.style.maxHeight).toBe("240px");
+    expect(img.style.maxWidth).toBe("100%");
+    const link = img.closest("a")!;
+    expect(link.target).toBe("_blank");
+    expect(link.rel).toContain("noopener");
+    expect(temTexto("Fachada")).toBe(true);
+  });
+
+  it("documento vira link Abrir / baixar com o nome, sem legenda vazia embaixo", async () => {
+    await respostas({
+      id: "r2",
+      texto: "",
+      em: "2026-11-21T10:00:00Z",
+      anexo: { tipo: "documento", nome: "Book.pdf", mime: "application/pdf", url: "https://s.example.com/b.pdf" },
+    });
+
+    const link = document.querySelector(".msg-atendente a.msg-anexo") as HTMLAnchorElement;
+    expect(link.textContent).toBe("Abrir / baixar: Book.pdf");
+    expect(link.getAttribute("href")).toBe("https://s.example.com/b.pdf");
+    expect(link.target).toBe("_blank");
+    expect(link.rel).toContain("noopener");
+    expect(link.closest(".msg-atendente")!.querySelector(".msg-texto")).toBeNull();
+  });
+
+  it("nome com marcação entra como texto, sem elemento filho", async () => {
+    await respostas({
+      id: "r3",
+      texto: "",
+      em: "2026-11-21T10:00:00Z",
+      anexo: { tipo: "documento", nome: "<img src=x onerror=alert(1)>.pdf", url: "https://s.example.com/b.pdf" },
+    });
+
+    const link = document.querySelector("a.msg-anexo") as HTMLAnchorElement;
+    expect(link.textContent).toBe("Abrir / baixar: <img src=x onerror=alert(1)>.pdf");
+    expect(link.children.length).toBe(0);
+  });
+
+  it("anexo indisponível mostra o aviso e a legenda; URL inválida também vira aviso, sem link", async () => {
+    await respostas({ id: "r4", texto: "Segue o book", em: "2026-11-21T10:00:00Z", anexo_indisponivel: true });
+    expect(temTexto("Arquivo indisponível.")).toBe(true);
+    expect(temTexto("Segue o book")).toBe(true);
+    expect(document.querySelector("a.msg-anexo")).toBeNull();
+
+    document.body.textContent = "";
+    await respostas({
+      id: "r5",
+      texto: "",
+      em: "2026-11-21T10:00:00Z",
+      anexo: { tipo: "documento", nome: "x.pdf", url: "javascript:alert(1)" },
+    });
+    expect(document.querySelector("a.msg-anexo")).toBeNull();
+    expect(temTexto("Arquivo indisponível.")).toBe(true);
   });
 });

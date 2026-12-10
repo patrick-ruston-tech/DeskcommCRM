@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   contador: new Map<string, number>(),
   leiturasDeMensagens: 0,
   filtros: [] as Array<{ tabela: string; coluna: string; valor: unknown }>,
+  assinaturas: [] as Array<{ bucket: string; caminho: string; validade: number; opcoes: unknown }>,
+  assinaturaFalha: false,
   logErro: vi.fn(),
 }));
 
@@ -136,6 +138,21 @@ class Consulta {
 h.banco = {
   from(tabela: string) {
     return new Consulta(tabela);
+  },
+  // O Storage só ASSINA: o teste guarda cada pedido e devolve uma URL falsa. Nenhum byte é baixado.
+  storage: {
+    from(bucket: string) {
+      return {
+        async createSignedUrl(caminho: string, validade: number, opcoes?: unknown) {
+          h.assinaturas.push({ bucket, caminho, validade, opcoes });
+          if (h.assinaturaFalha) return { data: null, error: { message: "falhou" } };
+          return {
+            data: { signedUrl: `https://storage.example.com/sign/${bucket}/${caminho}?token=t` },
+            error: null,
+          };
+        },
+      };
+    },
   },
 };
 
@@ -268,6 +285,8 @@ beforeEach(() => {
   h.contador.clear();
   h.leiturasDeMensagens = 0;
   h.filtros = [];
+  h.assinaturas = [];
+  h.assinaturaFalha = false;
   h.logErro.mockClear();
   preparar();
 });
@@ -435,5 +454,140 @@ describe("GET /api/v1/webchat/eventos", () => {
     const res = await GET(abrir(tokenDeVisitante()));
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual(inexistente);
+  });
+});
+
+describe("GET /api/v1/webchat/eventos — anexo de imagem e documento", () => {
+  /** Uma saída de mídia `sent` desta conversa, depois da mensagem 9 na ordem. */
+  function midia(n: number, extra: Linha): Linha {
+    return {
+      id: id(n),
+      organization_id: ORG,
+      conversation_id: CONV,
+      direction: "outbound",
+      status: "sent",
+      body: null,
+      created_at: `2026-11-20T12:00:1${n - 10}.000+00:00`,
+      media_mime: null,
+      media_storage_path: null,
+      metadata: {},
+      ...extra,
+    };
+  }
+
+  async function lidos(): Promise<EventoLido[]> {
+    const res = await GET(abrir(tokenDeVisitante()));
+    return eventos(await lerAteFechar(res)).filter((e) => e.evento === "mensagem");
+  }
+
+  it("imagem e documento saem com a URL assinada por 1 h; documento com o nome no download", async () => {
+    h.tabelas.messages!.push(
+      midia(10, {
+        type: "image",
+        body: "Fachada do empreendimento",
+        media_mime: "image/jpeg",
+        media_storage_path: `${ORG}/${CONV}/out-1.jpg`,
+      }),
+      midia(11, {
+        type: "document",
+        media_mime: "application/pdf",
+        media_storage_path: `${ORG}/${CONV}/out-2.pdf`,
+        metadata: { media_filename: "Book do empreendimento.pdf" },
+      }),
+    );
+
+    const porId = new Map((await lidos()).map((e) => [e.dados.id, e.dados]));
+
+    expect(porId.get(id(10))).toEqual({
+      id: id(10),
+      texto: "Fachada do empreendimento",
+      em: "2026-11-20T12:00:10.000+00:00",
+      anexo: {
+        tipo: "imagem",
+        nome: "out-1.jpg",
+        mime: "image/jpeg",
+        url: `https://storage.example.com/sign/whatsapp-media/${ORG}/${CONV}/out-1.jpg?token=t`,
+      },
+    });
+    const doc = porId.get(id(11)) as { texto: string; anexo: { tipo: string; nome: string; url: string } };
+    expect(doc.texto).toBe("");
+    expect(doc.anexo.tipo).toBe("documento");
+    expect(doc.anexo.nome).toBe("Book do empreendimento.pdf");
+    expect(new URL(doc.anexo.url).searchParams.get("download")).toBe("Book do empreendimento.pdf");
+
+    expect(h.assinaturas).toEqual([
+      { bucket: "whatsapp-media", caminho: `${ORG}/${CONV}/out-1.jpg`, validade: 3600, opcoes: undefined },
+      {
+        bucket: "whatsapp-media",
+        caminho: `${ORG}/${CONV}/out-2.pdf`,
+        validade: 3600,
+        opcoes: { download: "Book do empreendimento.pdf" },
+      },
+    ]);
+    expect(estado(10)).toBe("delivered");
+    expect(estado(11)).toBe("delivered");
+  });
+
+  it("texto puro continua só com id, texto e em", async () => {
+    const texto = (await lidos()).find((e) => e.dados.id === id(2));
+    expect(Object.keys(texto!.dados).sort()).toEqual(["em", "id", "texto"]);
+    expect(h.assinaturas).toEqual([]);
+  });
+
+  it("caminho de outra organização (ou de outra conversa) NÃO é assinado: sai sem URL, como indisponível", async () => {
+    h.tabelas.messages!.push(
+      midia(10, { type: "document", media_storage_path: `${ORG_B}/${CONV}/segredo.pdf` }),
+      midia(11, { type: "image", media_storage_path: `${ORG}/${CONV_2}/foto.jpg` }),
+      midia(12, { type: "image", media_storage_path: `${ORG}/${CONV}/../../${ORG_B}/x.jpg` }),
+    );
+
+    const porId = new Map((await lidos()).map((e) => [e.dados.id, e.dados]));
+
+    for (const n of [10, 11, 12]) {
+      expect(porId.get(id(n))).toMatchObject({ id: id(n), anexo_indisponivel: true });
+      expect(porId.get(id(n))).not.toHaveProperty("anexo");
+    }
+    expect(h.assinaturas).toEqual([]);
+    expect(JSON.stringify([...porId.values()])).not.toContain(ORG_B);
+  });
+
+  it("mídia já apagada pela retenção sai com a legenda e o aviso, e o stream segue", async () => {
+    h.tabelas.messages!.push(
+      midia(10, { type: "document", body: "Segue o book", metadata: { media_status: "expired" } }),
+    );
+
+    const lista = await lidos();
+    expect(lista.find((e) => e.dados.id === id(10))!.dados).toEqual({
+      id: id(10),
+      texto: "Segue o book",
+      em: "2026-11-20T12:00:10.000+00:00",
+      anexo_indisponivel: true,
+    });
+    expect(lista.map((e) => e.dados.id)).toContain(id(2));
+    expect(estado(10)).toBe("delivered");
+  });
+
+  it("falha ao assinar não derruba o stream: o anexo sai indisponível e as outras mensagens saem", async () => {
+    h.assinaturaFalha = true;
+    h.tabelas.messages!.push(
+      midia(10, { type: "image", media_storage_path: `${ORG}/${CONV}/out-1.jpg` }),
+      midia(11, { type: "text", body: "depois do anexo" }),
+    );
+
+    const lista = await lidos();
+    expect(lista.map((e) => e.dados.id)).toEqual([id(2), id(10), id(11)]);
+    expect(lista[1]!.dados).toMatchObject({ anexo_indisponivel: true });
+  });
+
+  it("vídeo e áudio `sent` não saem pelo stream (o adapter já os recusa no envio)", async () => {
+    h.tabelas.messages!.push(
+      midia(10, { type: "video", media_storage_path: `${ORG}/${CONV}/v.mp4` }),
+      midia(11, { type: "audio", media_storage_path: `${ORG}/${CONV}/a.ogg` }),
+    );
+
+    const ids = (await lidos()).map((e) => e.dados.id);
+    expect(ids).not.toContain(id(10));
+    expect(ids).not.toContain(id(11));
+    expect(h.assinaturas).toEqual([]);
   });
 });
