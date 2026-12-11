@@ -235,6 +235,24 @@ export function configDoAgenteNaRede<T extends { splitMessages: boolean }>(
   return { ...config, splitMessages: false };
 }
 
+/** Teto máximo aceito em `ai_agents.config.envios_por_turno`. */
+export const TETO_MAXIMO_DE_ENVIOS_DO_AGENTE = 6;
+
+/**
+ * O teto de mensagens físicas por turno escolhido pelo AGENTE
+ * (`ai_agents.config.envios_por_turno`, inteiro de 1 a 6). Existe para quem manda
+ * um álbum de fotos numa resposta (texto + 4 imagens), que o teto global
+ * (`MAX_SENDS_PER_TURN`, 3) cortava na 3ª. `null` = o agente não escolheu, e vale o
+ * teto global de sempre: nenhum agente sem a chave muda de comportamento. Valor fora
+ * de 1–6, fracionário ou de outro tipo também é `null` (nunca "sem teto").
+ */
+export function tetoDeEnviosDoAgente(config: Record<string, unknown> | null | undefined): number | null {
+  const valor = config?.envios_por_turno;
+  if (typeof valor !== 'number' || !Number.isInteger(valor)) return null;
+  if (valor < 1 || valor > TETO_MAXIMO_DE_ENVIOS_DO_AGENTE) return null;
+  return valor;
+}
+
 /**
  * Os tetos de mensagens de UM turno da IA. Na rede com limite próprio o turno manda
  * UM texto (o que `send_message` confere) e, depois dele, até `fotosPorTurnoDaIa`
