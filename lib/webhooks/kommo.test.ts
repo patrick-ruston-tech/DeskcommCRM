@@ -75,6 +75,7 @@ describe("busca no Kommo", () => {
         utm_source: "kommo",
         utm_medium: "lead_ads",
       },
+      funil: null,
     });
   });
 

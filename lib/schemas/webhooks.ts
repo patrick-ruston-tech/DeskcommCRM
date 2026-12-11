@@ -848,6 +848,23 @@ export const createWebhookSourceSchema = z.object({
       email: z.array(z.string()).optional(),
       /** Fonte "3C": só estas campanhas (id ou nome) movem ou criam tarefa. */
       campanhas: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+      /**
+       * Fonte do Kommo (fork): só os leads destes funis do Kommo entram. O
+       * webhook da Central de integrações do Kommo é da CONTA inteira; sem este
+       * filtro, todo lead de todo funil viraria card. Vazio ou ausente = sem filtro.
+       */
+      kommo_funis: z.array(z.string().regex(/^\d{1,20}$/)).max(20).optional(),
+      /**
+       * Fonte do Kommo (fork): a etapa do Manhattan → a etapa do Kommo. Quando o
+       * card de um lead que veio do Kommo chega numa etapa mapeada aqui, o lead
+       * é movido no Kommo para a etapa correspondente (só ele, só a etapa).
+       */
+      kommo_etapas: z
+        .record(
+          z.string().uuid(),
+          z.object({ pipeline_id: z.number().int().positive(), status_id: z.number().int().positive() }),
+        )
+        .optional(),
     })
     .optional(),
   form_fields: webhookFormFieldsSchema.optional(),

@@ -68,7 +68,7 @@ export type MotivoDaFalhaNoKommo =
   | "tempo_esgotado";
 
 export type BuscaNoKommo =
-  | { ok: true; envio: Record<string, string> }
+  | { ok: true; envio: Record<string, string>; funil: string | null }
   | { ok: false; motivo: MotivoDaFalhaNoKommo; status?: number };
 
 interface CampoDoKommo {
@@ -176,7 +176,75 @@ export async function buscarLeadNoKommo(args: {
   }
   envio.utm_source ??= "kommo";
   envio.utm_medium ??= "lead_ads";
-  return { ok: true, envio };
+  const funil =
+    typeof lead.corpo.pipeline_id === "number" || typeof lead.corpo.pipeline_id === "string"
+      ? String(lead.corpo.pipeline_id)
+      : null;
+  return { ok: true, envio, funil };
+}
+
+/** Os funis do Kommo aceitos pela fonte (`field_map.kommo_funis`); `null` = sem filtro. */
+export function funisDoKommoDoFieldMap(fieldMap: unknown): string[] | null {
+  const lista = (fieldMap as { kommo_funis?: unknown } | null)?.kommo_funis;
+  if (!Array.isArray(lista)) return null;
+  const limpos = lista.map((v) => String(v).trim()).filter((v) => /^\d{1,20}$/.test(v));
+  return limpos.length > 0 ? limpos : null;
+}
+
+export interface EtapaNoKommo {
+  pipeline_id: number;
+  status_id: number;
+}
+
+/** A etapa do Kommo mapeada para uma etapa do Manhattan (`field_map.kommo_etapas`). */
+export function etapaNoKommoDoFieldMap(fieldMap: unknown, etapaDoManhattan: string): EtapaNoKommo | null {
+  const mapa = (fieldMap as { kommo_etapas?: unknown } | null)?.kommo_etapas;
+  if (!mapa || typeof mapa !== "object" || Array.isArray(mapa)) return null;
+  const alvo = (mapa as Record<string, unknown>)[etapaDoManhattan] as Partial<EtapaNoKommo> | undefined;
+  if (!alvo || typeof alvo !== "object") return null;
+  const p = Number(alvo.pipeline_id);
+  const s = Number(alvo.status_id);
+  return Number.isInteger(p) && p > 0 && Number.isInteger(s) && s > 0 ? { pipeline_id: p, status_id: s } : null;
+}
+
+/** O id do lead no Kommo a partir do `external_id` da captação (`kommo:<sub>:<id>`). */
+export function leadDoKommoNoExternalId(
+  externalId: string | null | undefined,
+): { subdominio: string; leadId: string } | null {
+  const m = /^kommo:([a-z0-9][a-z0-9-]{0,62}):(\d{1,20})$/.exec(externalId ?? "");
+  return m ? { subdominio: m[1]!, leadId: m[2]! } : null;
+}
+
+/** Move UM lead para outra etapa no Kommo (`PATCH /api/v4/leads/{id}`). Só etapa e funil. */
+export async function moverLeadNoKommo(args: {
+  subdominio: string;
+  token: string;
+  leadId: string;
+  etapa: EtapaNoKommo;
+  fetchImpl?: Fetch;
+}): Promise<{ ok: true } | { ok: false; motivo: MotivoDaFalhaNoKommo; status?: number }> {
+  const fetchImpl = args.fetchImpl ?? fetch;
+  let res: Response;
+  try {
+    res = await fetchImpl(`https://${args.subdominio}.kommo.com/api/v4/leads/${args.leadId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${args.token}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ pipeline_id: args.etapa.pipeline_id, status_id: args.etapa.status_id }),
+      signal: AbortSignal.timeout(TEMPO_MAXIMO_DA_BUSCA_MS),
+      cache: "no-store",
+    });
+  } catch (e) {
+    const nome = (e as { name?: string } | null)?.name;
+    return { ok: false, motivo: nome === "TimeoutError" || nome === "AbortError" ? "tempo_esgotado" : "erro_do_kommo" };
+  }
+  if (res.status === 401 || res.status === 403) return { ok: false, motivo: "token_recusado", status: res.status };
+  if (res.status === 204 || res.status === 404) return { ok: false, motivo: "lead_nao_encontrado", status: res.status };
+  if (!res.ok) return { ok: false, motivo: "erro_do_kommo", status: res.status };
+  return { ok: true };
 }
 
 /** Confere token × subdomínio na hora de salvar (GET /api/v4/account). */

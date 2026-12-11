@@ -178,11 +178,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("filtro por funil do Kommo (field_map.kommo_funis)", () => {
+  it("lead de outro funil não vira card e não entra em Leads recebidos", async () => {
+    m.fonte = { ...FONTE, field_map: { kommo_funis: ["14501323"] } };
+    const res = await avisoDoKommo(LEAD_ADICIONADO);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ data: { lead_ids: [], ignorados_por_funil: 1 } });
+    expect(h.criarLead).not.toHaveBeenCalled();
+    expect(motivos()).toEqual([]);
+  });
+
+  it("lead do funil aceito entra normalmente", async () => {
+    m.fonte = { ...FONTE, field_map: { kommo_funis: ["9"] } };
+    const res = await avisoDoKommo(LEAD_ADICIONADO);
+    expect(await res.json()).toEqual({ data: { lead_ids: ["lead-novo"], ignorados_por_funil: 0 } });
+  });
+});
+
 describe("webhook do Kommo cria o lead na fonte", () => {
   it("⭐ lead adicionado: busca lead e contato no Kommo e cria o card no funil e etapa da fonte", async () => {
     const res = await avisoDoKommo(LEAD_ADICIONADO);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: { lead_ids: ["lead-novo"] } });
+    expect(await res.json()).toEqual({ data: { lead_ids: ["lead-novo"], ignorados_por_funil: 0 } });
 
     const urls = fetchFalso.mock.calls.map(([u]) => String(u));
     expect(urls).toEqual([
@@ -247,7 +264,7 @@ describe("webhook do Kommo cria o lead na fonte", () => {
     expect(res.status).toBe(200);
     expect(h.criarLead).not.toHaveBeenCalled();
     expect(h.atualizarLead).not.toHaveBeenCalled();
-    expect(await res.json()).toEqual({ data: { lead_ids: ["lead-existente"] } });
+    expect(await res.json()).toEqual({ data: { lead_ids: ["lead-existente"], ignorados_por_funil: 0 } });
   });
 
   it("fonte sem token do Kommo: 422, nada é buscado nem criado, e a tela mostra o motivo", async () => {
