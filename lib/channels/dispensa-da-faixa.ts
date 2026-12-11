@@ -7,8 +7,11 @@
  *
  *   - a dispensa guarda a ASSINATURA das quedas ("sessão:status", ordenadas);
  *   - se o status de uma conexão mudar, ou outra conexão cair, a assinatura
- *     muda e a faixa volta sozinha;
- *   - fechada, a faixa vira um ponto vermelho discreto (o aviso não some).
+ *     muda, a dispensa é apagada e a faixa volta sozinha;
+ *   - a dispensa VENCE em 24 h: uma queda que voltou e caiu de novo com a
+ *     pessoa fora do app tem a mesma assinatura, e sem prazo ficaria escondida
+ *     para sempre (o defeito que a faixa existe para evitar);
+ *   - fechada, a faixa vira uma barra vermelha fina (o aviso não some).
  *
  * Mora no `localStorage` do navegador, por usuário e organização: é preferência
  * de tela, não dado do produto. Nenhuma tabela, nenhuma policy. Falha de acesso
@@ -19,6 +22,15 @@
 import type { ConexaoCaida } from "@/lib/channels/health";
 
 const PREFIXO = "deskcomm:faixa-conexao-caida:dispensa";
+
+/** Quanto uma dispensa vale, mesmo com a mesma queda. */
+export const VALIDADE_DA_DISPENSA_MS = 24 * 60 * 60 * 1000;
+
+export interface Dispensa {
+  assinatura: string;
+  /** Epoch em ms de quando foi dispensada. */
+  em: number;
+}
 
 export function chaveDaDispensa(userId: string, orgId: string): string {
   return `${PREFIXO}:${userId}:${orgId}`;
@@ -32,26 +44,32 @@ export function assinaturaDasQuedas(caidas: ReadonlyArray<Pick<ConexaoCaida, "id
     .join("|");
 }
 
-/** A faixa está dispensada se a assinatura gravada é exatamente a de agora. */
+/** A dispensa ainda vale para as quedas de agora (mesma assinatura, dentro do prazo)? */
 export function faixaDispensada(
   caidas: ReadonlyArray<Pick<ConexaoCaida, "id" | "status">>,
-  gravada: string | null,
+  dispensa: Dispensa | null,
+  agora: number = Date.now(),
 ): boolean {
-  if (caidas.length === 0 || !gravada) return false;
-  return gravada === assinaturaDasQuedas(caidas);
+  if (caidas.length === 0 || !dispensa) return false;
+  if (agora - dispensa.em >= VALIDADE_DA_DISPENSA_MS) return false;
+  return dispensa.assinatura === assinaturaDasQuedas(caidas);
 }
 
-export function lerDispensa(chave: string): string | null {
+export function lerDispensa(chave: string): Dispensa | null {
   try {
-    return window.localStorage.getItem(chave);
+    const bruto = window.localStorage.getItem(chave);
+    if (!bruto) return null;
+    const lido = JSON.parse(bruto) as Partial<Dispensa>;
+    if (typeof lido.assinatura !== "string" || typeof lido.em !== "number") return null;
+    return { assinatura: lido.assinatura, em: lido.em };
   } catch {
     return null;
   }
 }
 
-export function gravarDispensa(chave: string, assinatura: string | null): void {
+export function gravarDispensa(chave: string, dispensa: Dispensa | null): void {
   try {
-    if (assinatura) window.localStorage.setItem(chave, assinatura);
+    if (dispensa) window.localStorage.setItem(chave, JSON.stringify(dispensa));
     else window.localStorage.removeItem(chave);
   } catch {
     // Sem armazenamento a faixa só não lembra da dispensa: volta aberta.

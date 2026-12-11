@@ -28,7 +28,7 @@
 // idioma por prop — mudando a assinatura e todo chamador — ou passa a ser
 // client e o lê de onde já está. Ele não faz nada de servidor: é Link e prosa.
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
@@ -39,6 +39,7 @@ import {
   faixaDispensada,
   gravarDispensa,
   lerDispensa,
+  type Dispensa,
 } from "@/lib/channels/dispensa-da-faixa";
 import type { ConexaoCaida } from "@/lib/channels/health";
 
@@ -51,32 +52,57 @@ import type { ConexaoCaida } from "@/lib/channels/health";
 export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
   const t = useT();
   const { user, activeOrg } = useAuth();
-  // Fork: a dispensa (X) vale para ESTAS quedas; outra queda ou outro status
-  // reabre a faixa. Lida depois de montar, para o HTML do servidor não divergir.
+  // Fork: a dispensa (X) vale para ESTAS quedas por até 24 h; outra queda ou
+  // outro status reabre a faixa. Lida depois de montar, para o HTML do servidor
+  // não divergir do primeiro render do cliente.
   const chave = chaveDaDispensa(user.id, activeOrg?.orgId ?? "-");
-  const [gravada, setGravada] = useState<string | null>(null);
+  const [dispensa, setDispensa] = useState<Dispensa | null>(null);
+  const [focoEm, setFocoEm] = useState<"barra" | "x" | null>(null);
+  const barraRef = useRef<HTMLButtonElement>(null);
+  const xRef = useRef<HTMLButtonElement>(null);
+  const assinatura = assinaturaDasQuedas(caidas);
   useEffect(() => {
-    setGravada(lerDispensa(chave));
+    setDispensa(lerDispensa(chave));
   }, [chave]);
+  // Dispensa de outra situação (outra queda, outro status ou nenhuma queda)
+  // é apagada: a mesma queda, se voltar depois, reabre a faixa.
+  useEffect(() => {
+    if (dispensa && dispensa.assinatura !== assinatura) {
+      gravarDispensa(chave, null);
+      setDispensa(null);
+    }
+  }, [dispensa, assinatura, chave]);
+  // O foco segue o controle que substitui o que foi clicado.
+  useEffect(() => {
+    if (focoEm === "barra") barraRef.current?.focus();
+    if (focoEm === "x") xRef.current?.focus();
+  }, [focoEm]);
   if (caidas.length === 0) return null;
-  const dispensar = (assinatura: string | null) => {
-    gravarDispensa(chave, assinatura);
-    setGravada(assinatura);
+  const dispensar = () => {
+    const nova = { assinatura, em: Date.now() };
+    gravarDispensa(chave, nova);
+    setDispensa(nova);
+    setFocoEm("barra");
   };
-  if (faixaDispensada(caidas, gravada)) {
-    // Fechada, vira um ponto: a conexão continua caída e isso não some da tela.
-    const rotuloDoPonto = t("Conexão de WhatsApp desconectada. Toque para ver o aviso.");
+  const reabrir = () => {
+    gravarDispensa(chave, null);
+    setDispensa(null);
+    setFocoEm("x");
+  };
+  if (faixaDispensada(caidas, dispensa)) {
+    // Fechada, vira uma barra vermelha fina no lugar da faixa: a conexão
+    // continua caída e isso não some da tela, sem cobrir nada.
+    const rotuloDaBarra = t("Conexão de WhatsApp desconectada. Abrir o aviso.");
     return (
       <button
+        ref={barraRef}
         type="button"
-        data-testid="ponto-da-conexao-caida"
-        onClick={() => dispensar(null)}
-        aria-label={rotuloDoPonto}
-        title={rotuloDoPonto}
-        className="fixed top-1 left-1/2 z-50 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full"
-      >
-        <span aria-hidden className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600 ring-2 ring-white dark:ring-red-950" />
-      </button>
+        data-testid="barra-da-conexao-caida"
+        onClick={reabrir}
+        aria-label={rotuloDaBarra}
+        title={rotuloDaBarra}
+        className="block h-1.5 w-full bg-red-600 hover:bg-red-700 max-md:h-3 dark:bg-red-700"
+      />
     );
   }
 
@@ -124,8 +150,9 @@ export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
         {precisaEscanear ? t("Escanear o QR") : t("Ver conexões")}
       </Link> : <span>{t("Peça a quem administra para revisar a conexão do WhatsApp.")}</span>}
       <button
+        ref={xRef}
         type="button"
-        onClick={() => dispensar(assinaturaDasQuedas(caidas))}
+        onClick={dispensar}
         aria-label={t("Dispensar o aviso")}
         title={t("Dispensar o aviso")}
         className="ml-auto rounded-md px-2 py-1 text-base leading-none text-red-950 hover:bg-white/60 max-md:min-h-11 max-md:min-w-11 dark:text-red-50 dark:hover:bg-red-900/60"
