@@ -28,10 +28,19 @@
 // idioma por prop — mudando a assinatura e todo chamador — ou passa a ser
 // client e o lê de onde já está. Ele não faz nada de servidor: é Link e prosa.
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
 import { ROLE_RANK } from "@/lib/auth/types";
+import {
+  assinaturaDasQuedas,
+  chaveDaDispensa,
+  faixaDispensada,
+  gravarDispensa,
+  lerDispensa,
+  type Dispensa,
+} from "@/lib/channels/dispensa-da-faixa";
 import type { ConexaoCaida } from "@/lib/channels/health";
 
 /**
@@ -43,7 +52,59 @@ import type { ConexaoCaida } from "@/lib/channels/health";
 export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
   const t = useT();
   const { user, activeOrg } = useAuth();
+  // Fork: a dispensa (X) vale para ESTAS quedas por até 24 h; outra queda ou
+  // outro status reabre a faixa. Lida depois de montar, para o HTML do servidor
+  // não divergir do primeiro render do cliente.
+  const chave = chaveDaDispensa(user.id, activeOrg?.orgId ?? "-");
+  const [dispensa, setDispensa] = useState<Dispensa | null>(null);
+  const [focoEm, setFocoEm] = useState<"barra" | "x" | null>(null);
+  const barraRef = useRef<HTMLButtonElement>(null);
+  const xRef = useRef<HTMLButtonElement>(null);
+  const assinatura = assinaturaDasQuedas(caidas);
+  useEffect(() => {
+    setDispensa(lerDispensa(chave));
+  }, [chave]);
+  // Dispensa de outra situação (outra queda, outro status ou nenhuma queda)
+  // é apagada: a mesma queda, se voltar depois, reabre a faixa.
+  useEffect(() => {
+    if (dispensa && dispensa.assinatura !== assinatura) {
+      gravarDispensa(chave, null);
+      setDispensa(null);
+    }
+  }, [dispensa, assinatura, chave]);
+  // O foco segue o controle que substitui o que foi clicado.
+  useEffect(() => {
+    if (focoEm === "barra") barraRef.current?.focus();
+    if (focoEm === "x") xRef.current?.focus();
+  }, [focoEm]);
   if (caidas.length === 0) return null;
+  const dispensar = () => {
+    const nova = { assinatura, em: Date.now() };
+    gravarDispensa(chave, nova);
+    setDispensa(nova);
+    setFocoEm("barra");
+  };
+  const reabrir = () => {
+    gravarDispensa(chave, null);
+    setDispensa(null);
+    setFocoEm("x");
+  };
+  if (faixaDispensada(caidas, dispensa)) {
+    // Fechada, vira uma barra vermelha fina no lugar da faixa: a conexão
+    // continua caída e isso não some da tela, sem cobrir nada.
+    const rotuloDaBarra = t("Conexão de WhatsApp desconectada. Abrir o aviso.");
+    return (
+      <button
+        ref={barraRef}
+        type="button"
+        data-testid="barra-da-conexao-caida"
+        onClick={reabrir}
+        aria-label={rotuloDaBarra}
+        title={rotuloDaBarra}
+        className="block h-1.5 w-full bg-red-600 hover:bg-red-700 max-md:h-3 dark:bg-red-700"
+      />
+    );
+  }
 
   const podeAbrirConexoes = (user.is_platform_admin && !user.support)
     || (activeOrg !== null && ROLE_RANK[activeOrg.role] >= ROLE_RANK.admin);
@@ -88,6 +149,16 @@ export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
       >
         {precisaEscanear ? t("Escanear o QR") : t("Ver conexões")}
       </Link> : <span>{t("Peça a quem administra para revisar a conexão do WhatsApp.")}</span>}
+      <button
+        ref={xRef}
+        type="button"
+        onClick={dispensar}
+        aria-label={t("Dispensar o aviso")}
+        title={t("Dispensar o aviso")}
+        className="ml-auto rounded-md px-2 py-1 text-base leading-none text-red-950 hover:bg-white/60 max-md:min-h-11 max-md:min-w-11 dark:text-red-50 dark:hover:bg-red-900/60"
+      >
+        <span aria-hidden>×</span>
+      </button>
     </div>
   );
 }

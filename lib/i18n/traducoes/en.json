@@ -892,6 +892,8 @@
   "Abrir uso de IA": "Open AI usage",
   "Abrir Radar": "Open Radar",
   "Peça a quem administra para revisar a conexão do WhatsApp.": "Ask an administrator to review the WhatsApp connection.",
+  "Dispensar o aviso": "Dismiss the notice",
+  "Conexão de WhatsApp desconectada. Abrir o aviso.": "WhatsApp connection disconnected. Open the notice.",
   "Confira o motivo deste aviso com quem administra antes de tentar a operação novamente.": "Check the reason for this alert with an administrator before trying the operation again.",
   "Peça a quem administra para conferir o processamento descrito neste aviso.": "Ask an administrator to check the processing described in this alert.",
   "Peça ao gestor para revisar o limite e o uso de IA.": "Ask the manager to review the AI limit and usage.",

@@ -2548,6 +2548,8 @@ export const DICIONARIO: Traducoes = {
   "Abrir uso de IA": { es: "Abrir uso de IA" },
   "Abrir Radar": { es: "Abrir Radar" },
   "Peça a quem administra para revisar a conexão do WhatsApp.": { es: "Pide a quien administra que revise la conexión de WhatsApp." },
+  "Dispensar o aviso": { es: "Descartar el aviso" },
+  "Conexão de WhatsApp desconectada. Abrir o aviso.": { es: "Conexión de WhatsApp desconectada. Abrir el aviso." },
   "Confira o motivo deste aviso com quem administra antes de tentar a operação novamente.": { es: "Revisa el motivo de este aviso con quien administra antes de intentar la operación de nuevo." },
   "Peça a quem administra para conferir o processamento descrito neste aviso.": { es: "Pide a quien administra que revise el procesamiento descrito en este aviso." },
   "Peça ao gestor para revisar o limite e o uso de IA.": { es: "Pide al responsable que revise el límite y el uso de IA." },
