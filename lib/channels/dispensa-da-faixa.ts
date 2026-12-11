@@ -21,7 +21,7 @@
  */
 import type { ConexaoCaida } from "@/lib/channels/health";
 
-const PREFIXO = "deskcomm:faixa-conexao-caida:dispensa";
+const PREFIXO = "faixa-conexao-caida:dispensa";
 
 /** Quanto uma dispensa vale, mesmo com a mesma queda. */
 export const VALIDADE_DA_DISPENSA_MS = 24 * 60 * 60 * 1000;
