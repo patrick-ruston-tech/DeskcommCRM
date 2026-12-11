@@ -28,10 +28,18 @@
 // idioma por prop — mudando a assinatura e todo chamador — ou passa a ser
 // client e o lê de onde já está. Ele não faz nada de servidor: é Link e prosa.
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
 import { useAuth } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
 import { ROLE_RANK } from "@/lib/auth/types";
+import {
+  assinaturaDasQuedas,
+  chaveDaDispensa,
+  faixaDispensada,
+  gravarDispensa,
+  lerDispensa,
+} from "@/lib/channels/dispensa-da-faixa";
 import type { ConexaoCaida } from "@/lib/channels/health";
 
 /**
@@ -43,7 +51,34 @@ import type { ConexaoCaida } from "@/lib/channels/health";
 export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
   const t = useT();
   const { user, activeOrg } = useAuth();
+  // Fork: a dispensa (X) vale para ESTAS quedas; outra queda ou outro status
+  // reabre a faixa. Lida depois de montar, para o HTML do servidor não divergir.
+  const chave = chaveDaDispensa(user.id, activeOrg?.orgId ?? "-");
+  const [gravada, setGravada] = useState<string | null>(null);
+  useEffect(() => {
+    setGravada(lerDispensa(chave));
+  }, [chave]);
   if (caidas.length === 0) return null;
+  const dispensar = (assinatura: string | null) => {
+    gravarDispensa(chave, assinatura);
+    setGravada(assinatura);
+  };
+  if (faixaDispensada(caidas, gravada)) {
+    // Fechada, vira um ponto: a conexão continua caída e isso não some da tela.
+    const rotuloDoPonto = t("Conexão de WhatsApp desconectada. Toque para ver o aviso.");
+    return (
+      <button
+        type="button"
+        data-testid="ponto-da-conexao-caida"
+        onClick={() => dispensar(null)}
+        aria-label={rotuloDoPonto}
+        title={rotuloDoPonto}
+        className="fixed top-1 left-1/2 z-50 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full"
+      >
+        <span aria-hidden className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600 ring-2 ring-white dark:ring-red-950" />
+      </button>
+    );
+  }
 
   const podeAbrirConexoes = (user.is_platform_admin && !user.support)
     || (activeOrg !== null && ROLE_RANK[activeOrg.role] >= ROLE_RANK.admin);
@@ -88,6 +123,15 @@ export function ConexaoCaidaBanner({ caidas }: { caidas: ConexaoCaida[] }) {
       >
         {precisaEscanear ? t("Escanear o QR") : t("Ver conexões")}
       </Link> : <span>{t("Peça a quem administra para revisar a conexão do WhatsApp.")}</span>}
+      <button
+        type="button"
+        onClick={() => dispensar(assinaturaDasQuedas(caidas))}
+        aria-label={t("Dispensar o aviso")}
+        title={t("Dispensar o aviso")}
+        className="ml-auto rounded-md px-2 py-1 text-base leading-none text-red-950 hover:bg-white/60 max-md:min-h-11 max-md:min-w-11 dark:text-red-50 dark:hover:bg-red-900/60"
+      >
+        <span aria-hidden>×</span>
+      </button>
     </div>
   );
 }
