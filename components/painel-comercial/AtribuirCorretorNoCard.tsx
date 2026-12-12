@@ -13,12 +13,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { useCapacidadesLigadas } from "@/hooks/auth/AuthProvider";
+import { useActiveOrg } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
 
 export function AtribuirCorretorNoCard({ leadId }: { leadId: string }) {
   const t = useT();
-  const ligado = useCapacidadesLigadas().includes("painel_comercial");
+  // `useActiveOrg` (e não `useCapacidadesLigadas`): é o que os testes do dossiê já simulam.
+  const ligado = useActiveOrg()?.capacidades_ligadas?.includes("painel_comercial") ?? false;
   const [fila, setFila] = useState<{ fila: string; corretor_atual: string | null } | null>(null);
 
   useEffect(() => {
