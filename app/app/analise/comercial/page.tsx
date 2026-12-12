@@ -132,11 +132,12 @@ export default async function PainelComercial({
     `${base}?${new URLSearchParams({ aba, de, ate, emp: empreendimento, fonte, ...mudar })}`;
 
   let conteudo: ReactNode = null;
-  let empreendimentos: { id: string; nome: string }[] = [];
-  try {
+  const empreendimentos: { id: string; nome: string }[] = [];
+  // O JSX fica fora do try (react-hooks/error-boundaries): o try só cerca a leitura.
+  const montar = async (): Promise<ReactNode> => {
     const precisaDaBase = aba === "visao" || aba === "funil" || aba === "origem" || aba === "ranking";
     const dadosBase = precisaDaBase ? await lerBase(db, org.orgId, janela) : null;
-    if (dadosBase) empreendimentos = empreendimentosDisponiveis(dadosBase);
+    if (dadosBase) empreendimentos.push(...empreendimentosDisponiveis(dadosBase));
     const recorte = dadosBase ? recortar(dadosBase, config, { empreendimento, fonte }, janela) : null;
     const visitas = recorte ? visitasDoPeriodo(recorte, config) : [];
     const nomeDoEmp = (id: string, nome: string) => (id === GRUPO_SAFIRA ? t("Safira (base antiga)") : nome);
@@ -154,7 +155,7 @@ export default async function PainelComercial({
         serie.set(d.dia, atual);
       }
       const funil = agregarFunil(dadosBase, recorte, janela, agora);
-      conteudo = (
+      return (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
             <Numero rotulo={t("Leads novos · tráfego")} valor={n.format(topo.leads_trafego)} />
@@ -190,7 +191,7 @@ export default async function PainelComercial({
 
     if (aba === "funil" && dadosBase && recorte) {
       const funil = agregarFunil(dadosBase, recorte, janela, agora);
-      conteudo = funil.length ? (
+      return funil.length ? (
         funil.map((f) => (
           <div key={f.id} className="flex flex-col gap-3">
             <h2 className="text-lg font-semibold">{nomeDoEmp(f.id, f.nome)}</h2>
@@ -230,7 +231,7 @@ export default async function PainelComercial({
       const linhas = (ls: typeof origem.por_fonte, rotulo: (v: string) => string = (v) => v) =>
         ls.map((l) => [rotulo(l.valor), n.format(l.leads_novos), n.format(l.visitas_agendadas), n.format(l.visitas_realizadas)]);
       const colunas = [t("Origem"), t("Leads novos"), t("Visitas agendadas"), t("Visitas realizadas")];
-      conteudo = (
+      return (
         <>
           <p className="text-sm text-muted-foreground">
             {t("Visitas contam pela entrada na etapa no período, de qualquer lead daquela origem — não só dos leads novos.")}
@@ -260,7 +261,7 @@ export default async function PainelComercial({
 
     if (aba === "ligacoes") {
       const l = await consultarLigacoes(db, org.orgId, config.campanhas_3c, janela, fuso);
-      conteudo = (
+      return (
         <>
           <p role="note" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
             {t("Os dados de ligações dependem da retenção do log de webhooks: depois do prazo de retenção, o conteúdo das ligações antigas some e elas deixam de contar.")}
@@ -324,7 +325,7 @@ export default async function PainelComercial({
           pct(x.taxa_de_resposta),
         ]);
       const colunas = (primeira: string) => [primeira, t("Enviados"), t("Entregues"), t("Lidos"), t("Respostas"), t("Taxa de resposta")];
-      conteudo = (
+      return (
         <>
           <p className="text-xs text-muted-foreground">
             {t("Fonte: as Campanhas de WhatsApp. Régua e onda saem do nome da campanha, pelos prefixos")} “{config.disparos.prefixo_regua}” · “{config.disparos.prefixo_onda}”.
@@ -356,7 +357,7 @@ export default async function PainelComercial({
       const quemMoveu = rankingDeQuemMoveu(visitas);
       const nomes = await nomesDeUsuarios(db, org.orgId, quemMoveu.map((r) => r.nome).filter((x) => x !== "—"));
       const ligacoes = await consultarLigacoes(db, org.orgId, config.campanhas_3c, janela, fuso);
-      conteudo = (
+      return (
         <>
           <Secao titulo={t("Corretores")} nota={t("Pelo corretor gravado no lead pela roleta.")}>
             <Tabela
@@ -392,7 +393,7 @@ export default async function PainelComercial({
         leadId && z.guid().safeParse(leadId).success
           ? await filaDoLeadNoBanco(db, org.orgId, leadId, config).then((f) => (f ? { id: leadId, ...f } : null))
           : null;
-      conteudo = (
+      return (
         <RoletaDoPainel
           estado={estado}
           lead={lead}
@@ -404,18 +405,26 @@ export default async function PainelComercial({
     }
 
     if (aba === "config") {
-      conteudo = podeConfigurar ? (
+      return podeConfigurar ? (
         <ConfiguracaoDoPainel config={config} funis={await funisDaOrganizacao(db, org.orgId)} pesoLiberado={PESO_LIBERADO} />
       ) : (
         <p className="text-sm text-muted-foreground">{t("Só a gestão configura o painel.")}</p>
       );
     }
+    return null;
+  };
+  let falhou = false;
+  try {
+    conteudo = await montar();
   } catch (erro) {
+    falhou = true;
     logger.error("painel_comercial.leitura_falhou", {
       organization_id: org.orgId,
       aba,
       erro: erro instanceof Error ? erro.message : String(erro),
     });
+  }
+  if (falhou) {
     conteudo = <p role="alert">{t("Não foi possível carregar o painel. Tente novamente.")}</p>;
   }
 
