@@ -152,8 +152,15 @@ const schema = z.object({
    * gratuito do Supabase — onde a maioria dos clones vive. Com 7 dias o regime
    * estável fica em ~160 MB de corpo mais ~11 MB de índice forense; com 14 já
    * não cabe. Quem tem plano pago sobe o número e fica com mais corpo à mão.
+   *
+   * Fork Ruston (12/12/2026): o padrão passou a 90. A instalação roda em plano
+   * pago (Pro, 8 GB) e o painel comercial lê as ligações do 3C deste arquivo:
+   * com 7 dias o histórico de ligações sumia em uma semana. Medido em 12/12:
+   * ~8 MB/dia de corpo nos dias de discagem, ~0,7–1 GB em 90 dias. 90 = mesmo
+   * horizonte da linha (abaixo), então o corpo vive enquanto a linha viver.
+   * Clone em plano gratuito deve escrever 7 no .env.
    */
-  WEBHOOK_LOG_BODY_RETENTION_DAYS: diasDeRetencao("WEBHOOK_LOG_BODY_RETENTION_DAYS", 7),
+  WEBHOOK_LOG_BODY_RETENTION_DAYS: diasDeRetencao("WEBHOOK_LOG_BODY_RETENTION_DAYS", 90),
   /**
    * Quando a LINHA some, e não só o corpo. Horizonte longo de propósito: até
    * aqui a linha custa ~200 B e ainda responde "quantos eventos de que tipo
