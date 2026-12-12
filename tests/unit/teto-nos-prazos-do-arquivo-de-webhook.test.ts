@@ -95,10 +95,10 @@ describe("a leitura dos knobs tem teto e diz que teve", () => {
     expect(avisos.filter((a) => a.includes("acima do teto"))).toEqual([]);
   });
 
-  it("sem a var escrita, o padrão de cada knob (7 e 90) segue intacto", async () => {
+  it("sem a var escrita, o padrão de cada knob (90 e 90) segue intacto", async () => {
     const { env, avisos } = await carregarEnv();
 
-    expect(env.WEBHOOK_LOG_BODY_RETENTION_DAYS).toBe(7);
+    expect(env.WEBHOOK_LOG_BODY_RETENTION_DAYS).toBe(90);
     expect(env.WEBHOOK_LOG_ROW_RETENTION_DAYS).toBe(90);
     expect(avisos.filter((a) => a.includes("acima do teto"))).toEqual([]);
   });
