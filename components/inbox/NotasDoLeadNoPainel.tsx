@@ -14,7 +14,7 @@
 import { format } from "date-fns";
 import { useMemo, useState } from "react";
 
-import { useNotasDoLead } from "@/hooks/inbox/useNotasDoLead";
+import { useNotasDaConversaPublicadas, useNotasDoLead } from "@/hooks/inbox/useNotasDoLead";
 import { useLocaleDeData } from "@/hooks/i18n/useLocaleDeData";
 import { useT } from "@/hooks/i18n/useT";
 import { procedenciaDaNota } from "@/lib/conversas/notas-do-lead";
@@ -34,17 +34,27 @@ interface ItemDoPainel {
 export function NotasDoLeadNoPainel({ conversationId }: { conversationId: string }) {
   const t = useT();
   const localeDaData = useLocaleDeData();
-  const notas = useNotasDoLead(conversationId);
+  // A MESMA fonte do fio: uma leitura por abertura, e as notas desta conversa
+  // ao vivo quando o fio está montado (criar/apagar aparece aqui na hora).
+  const doServidor = useNotasDoLead(conversationId);
+  const publicadas = useNotasDaConversaPublicadas(conversationId);
   const [todas, setTodas] = useState(false);
 
-  const itens = useMemo<ItemDoPainel[]>(
-    () =>
-      notas
-        .filter((n) => n.body.trim() !== "")
-        .map((n) => ({ id: n.id, body: n.body, autor: n.created_by_name, quando: n.created_at, procedencia: procedenciaDaNota(n, t) }))
-        .sort((a, b) => new Date(b.quando).getTime() - new Date(a.quando).getTime()),
-    [notas, t],
-  );
+  const itens = useMemo<ItemDoPainel[]>(() => {
+    const destaConversa = publicadas
+      ? publicadas.map((n) => ({ id: n.id, body: n.body, autor: n.created_by_name, quando: n.created_at, procedencia: null }))
+      : doServidor
+          .filter((n) => n.origem === "esta_conversa")
+          .map((n) => ({ id: n.id, body: n.body, autor: n.created_by_name, quando: n.created_at, procedencia: null }));
+    // Aqui entram TODAS as de fora, inclusive as de contatos relacionados
+    // (com o nome do contato no rótulo): o fio pode não mostrá-las.
+    const deFora = doServidor
+      .filter((n) => n.origem !== "esta_conversa")
+      .map((n) => ({ id: n.id, body: n.body, autor: n.created_by_name, quando: n.created_at, procedencia: procedenciaDaNota(n, t) }));
+    return [...destaConversa, ...deFora]
+      .filter((n) => n.body.trim() !== "")
+      .sort((a, b) => new Date(b.quando).getTime() - new Date(a.quando).getTime());
+  }, [doServidor, publicadas, t]);
 
   if (itens.length === 0) return null;
   const visiveis = todas ? itens : itens.slice(0, NOTAS_NO_PAINEL);

@@ -28,6 +28,7 @@ const CONTATO_2 = "a0000000-0000-4000-8000-000000000002";
 interface Consulta {
   tabela: string;
   filtros: Array<[string, string, unknown]>;
+  ordem: Array<[string, unknown]>;
 }
 
 /** Dublê do supabase-js: registra cada consulta e responde pelo que a "RLS" deixaria ver. */
@@ -35,7 +36,7 @@ function dubleDoBanco(dados: Record<string, (c: Consulta) => unknown[]>) {
   const consultas: Consulta[] = [];
   const cliente = {
     from(tabela: string) {
-      const c: Consulta = { tabela, filtros: [] };
+      const c: Consulta = { tabela, filtros: [], ordem: [] };
       consultas.push(c);
       const resolver = () => {
         const linhas = (dados[tabela] ?? (() => []))(c);
@@ -45,7 +46,7 @@ function dubleDoBanco(dados: Record<string, (c: Consulta) => unknown[]>) {
         select: () => b,
         eq: (col: string, v: unknown) => (c.filtros.push(["eq", col, v]), b),
         in: (col: string, v: unknown) => (c.filtros.push(["in", col, v]), b),
-        order: () => b,
+        order: (col: string, opts: unknown) => (c.ordem.push([col, opts]), b),
         limit: () => b,
         maybeSingle: async () => {
           const r = resolver();
@@ -80,6 +81,7 @@ function cenario(opcoes: { conversaVisivel?: boolean; grupo?: boolean } = {}) {
     crm_leads: (c) =>
       filtro(c, "contact_id") === CONTATO ? [{ id: "lead-1" }] : [{ id: "lead-1", title: "Apto 302", contact_id: CONTATO }],
     crm_lead_links: (c) => (filtro(c, "target_id") === CONTATO ? [] : [{ target_id: CONTATO_2 }]),
+    contacts: () => [{ id: CONTATO_2, name: "Maria", display_name: null, phone_number: null }],
     conversation_notes: (c) => {
       const ids = filtro(c, "conversation_id") as string[];
       return [
@@ -115,12 +117,24 @@ describe("carregarNotasDoLead", () => {
     ]);
     expect(r.notas[1]!.conversa_rotulo).toBe("whatsapp · Loja 2");
     expect(r.notas[2]!.conversa_rotulo).toBe("instagram");
+    // A conversa do OUTRO contato do negócio vem marcada, com o nome dele.
+    expect(r.notas[1]!.contato_relacionado).toBe(false);
+    expect([r.notas[2]!.contato_relacionado, r.notas[2]!.contato_rotulo]).toEqual([true, "Maria"]);
+  });
+
+  it("os tetos cortam o MAIS ANTIGO: notas e atividades vêm da mais nova para a mais antiga", async () => {
+    const { cliente, consultas } = cenario();
+    await carregarNotasDoLead(cliente, ORG, CONVERSA);
+    const notas = consultas.find((c) => c.tabela === "conversation_notes")!;
+    const atividades = consultas.find((c) => c.tabela === "crm_lead_activities")!;
+    expect(notas.ordem).toEqual([["created_at", { ascending: false }]]);
+    expect(atividades.ordem).toEqual([["performed_at", { ascending: false }]]);
   });
 
   it("INVARIANTE: toda consulta filtra a organização ativa", async () => {
     const { cliente, consultas } = cenario();
     await carregarNotasDoLead(cliente, ORG, CONVERSA);
-    expect(consultas.length).toBeGreaterThanOrEqual(7);
+    expect(consultas.length).toBeGreaterThanOrEqual(8);
     for (const c of consultas) {
       expect(filtro(c, "organization_id"), `consulta em ${c.tabela} sem organization_id`).toBe(ORG);
     }

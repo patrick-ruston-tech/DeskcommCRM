@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FIO_MOSTRA_CONTATOS_RELACIONADOS,
   mesclarNotasDoLead,
   notasDeFora,
   type AtividadeDeNota,
@@ -175,5 +176,27 @@ describe("mesclarNotasDoLead", () => {
       }),
     );
     expect(notasDeFora(out).map((n) => n.id)).toEqual(["n2", "atividade:a1"]);
+  });
+
+  it("conversa de contato RELACIONADO do negócio: marcada, com o nome do contato; o fio não a mostra por padrão", () => {
+    const SOCIA = "c0000000-0000-4000-8000-000000000003";
+    const out = mesclarNotasDoLead(
+      entrada({
+        conversas: [
+          { id: ATUAL, rotulo: "whatsapp · Loja 1" },
+          { id: IRMA, rotulo: "whatsapp · Loja 2" },
+          { id: SOCIA, rotulo: "whatsapp · Loja 1", contatoRelacionado: "Maria" },
+        ],
+        notas: [nota("n2", IRMA, "2026-12-02T10:00:00Z"), nota("n3", SOCIA, "2026-12-03T10:00:00Z")],
+      }),
+    );
+    expect(out.map((n) => [n.id, n.contato_relacionado, n.contato_rotulo])).toEqual([
+      ["n2", false, null],
+      ["n3", true, "Maria"],
+    ]);
+    expect(FIO_MOSTRA_CONTATOS_RELACIONADOS).toBe(false);
+    expect(notasDeFora(out).map((n) => n.id)).toEqual(["n2"]);
+    // A constante liga sem mexer em mais nada.
+    expect(notasDeFora(out, true).map((n) => n.id)).toEqual(["n2", "n3"]);
   });
 });

@@ -18,7 +18,7 @@ import { useThreadAutoScroll } from "@/hooks/inbox/useThreadAutoScroll";
 import { useMessagesRealtime } from "@/hooks/inbox/useMessagesRealtime";
 import type { AncoraDaConversa } from "@/hooks/inbox/useRecuperacaoDaConversa";
 import { useConversationNotes } from "@/hooks/inbox/useConversationNotes";
-import { useNotasDoLead } from "@/hooks/inbox/useNotasDoLead";
+import { useNotasDoLead, usePublicarNotasDaConversa } from "@/hooks/inbox/useNotasDoLead";
 import { notasDeFora, type NotaDoLead } from "@/lib/conversas/notas-do-lead";
 import { usePassagensDaConversa } from "@/hooks/inbox/usePassagensDaConversa";
 import { useClaimConversation } from "@/hooks/inbox/useClaimConversation";
@@ -143,9 +143,10 @@ export function ChatThread({
     if (q.error) onFalhaDaLeitura?.(q.error);
   }, [q.error, onFalhaDaLeitura]);
   const notes = useConversationNotes(conversationId);
-  // Releitura quando a contagem desta conversa muda (nota criada/apagada aqui).
-  const todasDoLead = useNotasDoLead(conversationId, notes.length);
-  const notasDoLead = useMemo(() => notasDeFora(todasDoLead), [todasDoLead]);
+  // Uma fonte para o fio e a lateral: uma leitura da rota por abertura, e as
+  // notas desta conversa publicadas ao vivo (a lateral acompanha criar/apagar).
+  const todasDoLead = useNotasDoLead(conversationId);
+  usePublicarNotasDaConversa(conversationId, notes);
   const passagens = usePassagensDaConversa(conversationId);
   const claim = useClaimConversation();
   const deleteNote = useDeleteNote(conversationId ?? "");
@@ -211,6 +212,16 @@ export function ChatThread({
   );
 
   const { falas, reacoesPorAlvo } = useMemo(() => separarReacoes(messages), [messages]);
+
+  // Notas de fora mais antigas que o histórico carregado esperam o "Carregar
+  // mais antigas": sem isto, um lead longo empilharia notas velhas no topo do
+  // fio, antes de mensagens que ainda nem apareceram.
+  const notasDoLead = useMemo(() => {
+    const deFora = notasDeFora(todasDoLead);
+    if (!q.hasNextPage || falas.length === 0) return deFora;
+    const limite = Math.min(...falas.map((m) => new Date(m.sent_at).getTime()));
+    return deFora.filter((n) => new Date(n.created_at).getTime() >= limite);
+  }, [todasDoLead, q.hasNextPage, falas]);
 
   const items: ThreadItem[] = useMemo(
     () => mergeThreadItems(falas, notes, cartoes, notasDoLead),

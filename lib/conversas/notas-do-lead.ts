@@ -44,7 +44,23 @@ export interface NotaDoLead {
   conversa_rotulo: string | null;
   /** O negócio, só quando o contato tem MAIS de um negócio visível. */
   negocio_titulo: string | null;
+  /**
+   * A conversa é de OUTRO contato do negócio (o "related" de `crm_lead_links`:
+   * cônjuge, sócio, contador), não do contato desta conversa.
+   */
+  contato_relacionado: boolean;
+  /** O nome desse outro contato (só quando `contato_relacionado`). */
+  contato_rotulo: string | null;
 }
+
+/**
+ * O FIO mostra as notas de conversas de contatos "related"? Decisão interna e
+ * reversível de 12/12 (até o Gabriel responder): NÃO — no fio entram só as
+ * conversas do PRÓPRIO contato e as notas do negócio; as dos relacionados
+ * ficam só no painel, com o nome do contato. Ligar = `true` (vale para todas
+ * as organizações; não é configuração por org).
+ */
+export const FIO_MOSTRA_CONTATOS_RELACIONADOS = false;
 
 export interface NotaDeConversaLida {
   id: string;
@@ -63,6 +79,8 @@ export interface NotaDeConversaLida {
 export interface ConversaDoLead {
   id: string;
   rotulo: string | null;
+  /** Nome do contato quando a conversa é de um contato "related" do negócio; `null` = o próprio contato. */
+  contatoRelacionado?: string | null;
 }
 
 export interface NegocioDoLead {
@@ -111,7 +129,7 @@ export interface EntradaDaMescla {
 
 /** Junta notas de conversa e notas do negócio, sem repetir, em ordem de tempo. */
 export function mesclarNotasDoLead(e: EntradaDaMescla): NotaDoLead[] {
-  const rotuloDaConversa = new Map(e.conversas.map((c) => [c.id, c.rotulo] as const));
+  const porConversa = new Map(e.conversas.map((c) => [c.id, c] as const));
   const tituloDoNegocio = new Map(e.negocios.map((n) => [n.id, n.title] as const));
   const variosNegocios = e.negocios.length > 1;
 
@@ -122,6 +140,8 @@ export function mesclarNotasDoLead(e: EntradaDaMescla): NotaDoLead[] {
     if (idsDeNota.has(n.id)) continue;
     idsDeNota.add(n.id);
     const daAtual = n.conversation_id === e.conversaAtualId;
+    const conversa = porConversa.get(n.conversation_id);
+    const relacionado = !daAtual && conversa?.contatoRelacionado != null;
     saida.push({
       id: n.id,
       origem: daAtual ? "esta_conversa" : "outra_conversa",
@@ -135,8 +155,10 @@ export function mesclarNotasDoLead(e: EntradaDaMescla): NotaDoLead[] {
       media_size_bytes: n.media_size_bytes ?? null,
       media_expired_at: n.media_expired_at ?? null,
       media_retention_days: n.media_retention_days ?? null,
-      conversa_rotulo: daAtual ? null : (rotuloDaConversa.get(n.conversation_id) ?? null),
+      conversa_rotulo: daAtual ? null : (conversa?.rotulo ?? null),
       negocio_titulo: null,
+      contato_relacionado: relacionado,
+      contato_rotulo: relacionado ? (conversa?.contatoRelacionado ?? null) : null,
     });
   }
 
@@ -164,6 +186,8 @@ export function mesclarNotasDoLead(e: EntradaDaMescla): NotaDoLead[] {
       media_retention_days: null,
       conversa_rotulo: null,
       negocio_titulo: variosNegocios && a.lead_id ? (tituloDoNegocio.get(a.lead_id) ?? null) : null,
+      contato_relacionado: false,
+      contato_rotulo: null,
     });
   }
 
@@ -180,12 +204,21 @@ export function procedenciaDaNota(note: object, t: (texto: string) => string): s
   const n = note as NotaDoLead;
   if (n.origem === "esta_conversa") return null;
   if (n.origem === "outra_conversa") {
-    return n.conversa_rotulo ? `${t("De outra conversa")} · ${n.conversa_rotulo}` : t("De outra conversa");
+    return [t("De outra conversa"), n.contato_relacionado ? n.contato_rotulo : null, n.conversa_rotulo]
+      .filter((p): p is string => typeof p === "string" && p.trim() !== "")
+      .join(" · ");
   }
   return n.negocio_titulo ? `${t("Nota do negócio")} · ${n.negocio_titulo}` : t("Nota do negócio");
 }
 
-/** As notas que o fio acrescenta: tudo que NÃO é da conversa aberta (essas já vêm do hook de sempre). */
-export function notasDeFora(notas: NotaDoLead[]): NotaDoLead[] {
-  return notas.filter((n) => n.origem !== "esta_conversa");
+/**
+ * As notas que o FIO acrescenta: tudo que NÃO é da conversa aberta (essas já
+ * vêm do hook de sempre), menos as de contatos relacionados quando
+ * `FIO_MOSTRA_CONTATOS_RELACIONADOS` está desligado.
+ */
+export function notasDeFora(
+  notas: NotaDoLead[],
+  mostraRelacionados: boolean = FIO_MOSTRA_CONTATOS_RELACIONADOS,
+): NotaDoLead[] {
+  return notas.filter((n) => n.origem !== "esta_conversa" && (mostraRelacionados || !n.contato_relacionado));
 }

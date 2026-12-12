@@ -7,8 +7,16 @@
  *    conversa de outro setor, e a nota dela, simplesmente não voltam);
  *  - `crm_leads`: `fn_can_view_lead`; as atividades só são lidas para os
  *    negócios que voltaram dessa consulta.
- * E toda consulta filtra `organization_id` da org ativa, além da RLS (a cerca
- * `tests/unit/notas-do-lead-isolamento.test.ts` confere as duas coisas).
+ * E toda consulta filtra `organization_id` da org ativa, além da RLS. Quem
+ * confere: `lib/conversas/carregar-notas-do-lead.test.ts` (o filtro em toda
+ * consulta, nenhum admin) e `tests/invariants/notas-do-lead-seguem-a-visibilidade.test.ts`
+ * (a RLS no banco: setor, outra org, own_and_unassigned, contato pessoal, grupo).
+ *
+ * ═══ Tetos cortam o MAIS ANTIGO ═══
+ * Notas e atividades vêm da mais nova para a mais antiga com o limite: num lead
+ * grande, o que fica de fora é o histórico velho, nunca a nota de ontem (e a
+ * deduplicação do 3C continua vendo as recentes dos dois lados). A mescla
+ * reordena por tempo.
  *
  * ═══ A família da conversa ═══
  * contato da conversa → negócios dele (próprios e "related" por
@@ -19,6 +27,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { rotuloDoCanalDaConversa } from "@/lib/channels/estado";
+import { rotuloDoContato } from "@/lib/contacts/rotulo-do-contato";
 import { idDaNotaDaLigacao } from "@/lib/webhooks/tres-c-nota-da-ligacao";
 import {
   mesclarNotasDoLead,
@@ -156,7 +165,29 @@ export async function carregarNotasDoLead(
     .limit(TETO_DE_CONVERSAS);
   if (errIrmas) return { ok: false, motivo: "erro_de_leitura" };
   const linhasDeConversa = [atual, ...((irmas ?? []) as unknown as LinhaDaConversa[]).filter((c) => c.id !== atual.id)];
-  const conversas: ConversaDoLead[] = linhasDeConversa.map((c) => ({ id: c.id, rotulo: rotuloDaConversa(c) }));
+
+  // O nome dos contatos "related" (cônjuge, sócio…): o rótulo da nota deles.
+  const idsRelacionados = unicos(
+    linhasDeConversa.map((c) => (c.contact_id !== contatoAtual ? c.contact_id : null)),
+    TETO_DE_CONTATOS,
+  );
+  const nomeDoRelacionado = new Map<string, string>();
+  if (idsRelacionados.length > 0) {
+    const { data: outros, error: errContatos } = await supabase
+      .from("contacts")
+      .select("id, name, display_name, phone_number")
+      .eq("organization_id", organizationId)
+      .in("id", idsRelacionados);
+    if (errContatos) return { ok: false, motivo: "erro_de_leitura" };
+    for (const c of (outros ?? []) as Array<{ id: string; name: string | null; display_name: string | null; phone_number: string | null }>) {
+      nomeDoRelacionado.set(c.id, rotuloDoContato(c));
+    }
+  }
+  const conversas: ConversaDoLead[] = linhasDeConversa.map((c) => ({
+    id: c.id,
+    rotulo: rotuloDaConversa(c),
+    contatoRelacionado: c.contact_id !== contatoAtual ? (nomeDoRelacionado.get(c.contact_id) ?? rotuloDoContato(null)) : null,
+  }));
 
   const [notas, atividades] = await Promise.all([
     supabase
@@ -167,7 +198,7 @@ export async function carregarNotasDoLead(
         "conversation_id",
         conversas.map((c) => c.id),
       )
-      .order("created_at", { ascending: true })
+      .order("created_at", { ascending: false })
       .limit(TETO_DE_NOTAS),
     negocios.length > 0
       ? supabase

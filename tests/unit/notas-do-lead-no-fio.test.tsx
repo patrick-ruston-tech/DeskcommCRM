@@ -51,6 +51,8 @@ function notaDeFora(over: Partial<NotaDoLead> = {}): NotaDoLead {
     media_retention_days: null,
     conversa_rotulo: "whatsapp · Loja 2",
     negocio_titulo: null,
+    contato_relacionado: false,
+    contato_rotulo: null,
     ...over,
   };
 }
@@ -111,5 +113,8 @@ describe("NoteCard — procedência e só leitura", () => {
     expect(procedenciaDaNota(notaDeFora({ origem: "esta_conversa" }), t)).toBeNull();
     expect(procedenciaDaNota(notaDeFora({ conversa_rotulo: null }), t)).toBe("De outra conversa");
     expect(procedenciaDaNota(notaDeFora({ origem: "negocio", negocio_titulo: null }), t)).toBe("Nota do negócio");
+    expect(procedenciaDaNota(notaDeFora({ contato_relacionado: true, contato_rotulo: "Maria (sócia)" }), t)).toBe(
+      "De outra conversa · Maria (sócia) · whatsapp · Loja 2",
+    );
   });
 });
