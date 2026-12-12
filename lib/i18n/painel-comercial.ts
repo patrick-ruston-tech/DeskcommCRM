@@ -163,4 +163,5 @@ export const TEXTOS_PAINEL_COMERCIAL = {
   "sem onda": { es: "sin ola" },
   "sem régua": { es: "sin secuencia" },
   "Roleta de corretores": { es: "Ruleta de corredores" },
+  "Funil, origem, ligações do discador, disparos, roleta de corretores e ranking numa tela só, em Análise.": { es: "Embudo, origen, llamadas del marcador, envíos, ruleta de corredores y ranking en una sola pantalla, en Análisis." },
 };
