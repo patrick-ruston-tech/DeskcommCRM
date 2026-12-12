@@ -55,7 +55,8 @@ export type CodigoDeErroDaRoleta =
   | "ninguem_disponivel"
   | "proximo_mudou"
   | "corretor_invalido"
-  | "motivo_obrigatorio";
+  | "motivo_obrigatorio"
+  | "ja_tem_corretor";
 
 const MENSAGENS: Record<CodigoDeErroDaRoleta, { status: number; mensagem: string }> = {
   fila_inexistente: { status: 404, mensagem: "Fila não encontrada." },
@@ -65,6 +66,10 @@ const MENSAGENS: Record<CodigoDeErroDaRoleta, { status: number; mensagem: string
   proximo_mudou: { status: 409, mensagem: "O próximo da vez mudou. Confira a fila e tente de novo." },
   corretor_invalido: { status: 422, mensagem: "Corretor não está cadastrado nas filas." },
   motivo_obrigatorio: { status: 422, mensagem: "Informe o motivo." },
+  ja_tem_corretor: {
+    status: 409,
+    mensagem: "Este lead já tem corretor; use Atribuir fora da roleta (com motivo).",
+  },
 };
 
 export class ErroDaRoleta extends Error {
@@ -103,9 +108,9 @@ async function eventosDaFila(
     `select to_char(performed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em,
             lead_id::text as lead_id, performed_by_user_id::text as por, payload
        from public.crm_lead_activities
-      where organization_id = $1 and source_module = $2 and payload->>'fila_id' = $3
+      where organization_id = $1 and type = $4 and source_module = $2 and payload->>'fila_id' = $3
       order by performed_at`,
-    [organizationId, MODULO_DA_ROLETA, filaId],
+    [organizationId, MODULO_DA_ROLETA, filaId, ATIVIDADE_DA_ROLETA],
   );
   return rows.map(eventoDaLinha).filter((e): e is EventoDaRoleta & { fila_id: string } => e !== null);
 }
@@ -169,17 +174,22 @@ export async function executarAcaoDaRoleta(
       pipeline_id: string | null;
       tags: string[] | null;
       anterior: string | null;
+      tem_fila: boolean;
     }>(
       `select id::text as id, contact_id::text as contact_id, pipeline_id::text as pipeline_id, tags,
-              custom_fields->>$3 as anterior
+              custom_fields->>$3 as anterior,
+              nullif(trim(coalesce(custom_fields->>$4, '')), '') is not null as tem_fila
          from public.crm_leads
         where organization_id = $1 and id = $2
         for update`,
-      [org, entrada.lead_id, CAMPO_CORRETOR_NOME],
+      [org, entrada.lead_id, CAMPO_CORRETOR_NOME, CAMPO_CORRETOR_FILA],
     );
     const lead = leads[0];
     if (!lead) throw new ErroDaRoleta("lead_inexistente");
     if (filaDoLead(lead, config.filas)?.id !== fila.id) throw new ErroDaRoleta("lead_fora_da_fila");
+    // Reatribuir pela roleta daria um segundo ponto pelo mesmo lead. Quem já tem
+    // corretor só troca pela via manual, com motivo e sem ponto.
+    if (entrada.acao !== "manual" && lead.tem_fila) throw new ErroDaRoleta("ja_tem_corretor");
 
     const placar = placarDaFila(fila, await eventosDaFila(client, org, fila.id), entrada.agora);
     const proximo = proximoDaFila(placar);
@@ -352,9 +362,9 @@ export async function estadoDaRoleta(
     `select to_char(performed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em,
             lead_id::text as lead_id, performed_by_user_id::text as por, payload
        from public.crm_lead_activities
-      where organization_id = $1 and source_module = $2
+      where organization_id = $1 and type = $3 and source_module = $2
       order by performed_at`,
-    [organizationId, MODULO_DA_ROLETA],
+    [organizationId, MODULO_DA_ROLETA, ATIVIDADE_DA_ROLETA],
   );
   const eventos = linhas
     .map((l) => ({ linha: l, evento: eventoDaLinha(l) }))

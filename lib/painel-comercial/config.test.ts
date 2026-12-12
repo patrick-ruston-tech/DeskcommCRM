@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CAMPANHAS_PADRAO,
   configDoSettings,
   configParaGravar,
   configPadrao,
@@ -19,9 +18,10 @@ function config(filas: unknown[]): ConfigDoPainel {
 }
 
 describe("configuração do painel comercial", () => {
-  it("padrão: campanhas da Macro, papel manager, sem filas", () => {
+  it("padrão VAZIO: sem campanhas, sem listas de origem, papel manager, sem filas", () => {
     const c = configPadrao();
-    expect(c.campanhas_3c).toEqual([...CAMPANHAS_PADRAO]);
+    expect(c.campanhas_3c).toEqual([]);
+    expect(c.origem).toEqual({ repescagem: [], teste: [] });
     expect(c.papel_minimo).toBe("manager");
     expect(c.filas).toEqual([]);
     expect(c.etapas.visita_agendada).toEqual(["Visita Agendada"]);
@@ -62,6 +62,20 @@ describe("configuração do painel comercial", () => {
     // A ausência ainda valia e a tela a apagou: o retorno é agora.
     expect(final.filas[0]!.membros[0]!.voltou_em).toBe(agora.toISOString());
     expect(final.filas[1]!.ciclo_desde).toBe(agora.toISOString());
+  });
+
+  it("pessoa nova numa fila que já existe entra igualada (marco de retorno = agora); numa fila nova, não", () => {
+    const agora = new Date("2026-12-14T12:00:00Z");
+    const gravada = config([
+      { id: "a", nome: "A", ciclo_desde: "2026-12-01T00:00:00.000Z", membros: [{ id: "p1", nome: "X", ordem: 0 }] },
+    ]);
+    const enviada = config([
+      { id: "a", nome: "A", membros: [{ id: "p1", nome: "X", ordem: 0 }, { id: "p2", nome: "Y", ordem: 1 }] },
+      { id: "b", nome: "B", membros: [{ id: "p3", nome: "Z", ordem: 0 }] },
+    ]);
+    const final = configParaGravar(enviada, gravada, agora);
+    expect(final.filas[0]!.membros.map((m) => m.voltou_em)).toEqual([null, agora.toISOString()]);
+    expect(final.filas[1]!.membros[0]!.voltou_em).toBeNull();
   });
 });
 

@@ -22,12 +22,10 @@ import type { Role } from "@/lib/auth/types";
 export const CHAVE_DO_PAINEL = "painel_comercial";
 
 /**
- * As campanhas do 3C que o painel conta quando a organização não escolheu
- * outras: 348218 = Macro · Tabatinga retomada, 349339 = Macro · Safira base
- * antiga (conferidas no banco em 12/12/2026). Campanha nova entra pela tela de
- * configuração, sem mexer no código.
+ * Os padrões são VAZIOS: campanhas do discador, listas de repescagem e de
+ * teste são de cada organização e entram pela tela de configuração (ou pela
+ * configuração gravada ao ligar o painel), nunca pelo código.
  */
-export const CAMPANHAS_PADRAO: readonly number[] = [348218, 349339];
 
 /**
  * Peso da roleta. O campo existe (a regra já divide por ele), mas fica TRAVADO
@@ -36,10 +34,6 @@ export const CAMPANHAS_PADRAO: readonly number[] = [348218, 349339];
  */
 export const PESO_LIBERADO = false;
 
-/** As importações de base conhecidas (12/12). Configurável na tela. */
-export const REPESCAGEM_PADRAO: readonly string[] = ["cv-lista-3c-arielle", "cv-ataque-0912", "safira-base-antiga"];
-/** O canal de teste da Ari. Configurável na tela. */
-export const TESTE_PADRAO: readonly string[] = ["webchat"];
 
 export const PAPEIS_DO_PAINEL = ["agent", "manager", "admin"] as const satisfies readonly Role[];
 export type PapelDoPainel = (typeof PAPEIS_DO_PAINEL)[number];
@@ -95,7 +89,7 @@ export const configSchema = z.object({
   campanhas_3c: z
     .array(z.number().int().positive())
     .max(50)
-    .default([...CAMPANHAS_PADRAO]),
+    .default([]),
   papel_minimo: z.enum(PAPEIS_DO_PAINEL).default("manager"),
   filas: z.array(filaSchema).max(10).default([]),
   /**
@@ -106,8 +100,8 @@ export const configSchema = z.object({
    */
   origem: z
     .object({
-      repescagem: z.array(z.string().trim().min(1).max(80)).max(50).default([...REPESCAGEM_PADRAO]),
-      teste: z.array(z.string().trim().min(1).max(80)).max(50).default([...TESTE_PADRAO]),
+      repescagem: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
+      teste: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
     })
     .prefault({}),
   /** Os nomes das etapas de visita (comparados sem caixa e sem acento), em qualquer funil. */
@@ -210,6 +204,10 @@ export function configParaGravar(
         ciclo_desde: antes ? antes.ciclo_desde : agoraIso,
         membros: fila.membros.map((m) => {
           const anterior = antes?.membros.find((a) => a.id === m.id);
+          // Pessoa nova numa fila que já roda entra IGUALADA ao menor placar
+          // (o mesmo marco do retorno de ausência), e não com zero contra
+          // colegas que já receberam: senão levaria os próximos leads em sequência.
+          if (antes && !anterior) return { ...m, peso: PESO_LIBERADO ? m.peso : 1, voltou_em: agoraIso };
           const estavaAusente =
             anterior?.ausente_ate != null && new Date(anterior.ausente_ate).getTime() > agora.getTime();
           const continuaAusente =

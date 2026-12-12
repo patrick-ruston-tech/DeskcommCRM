@@ -109,7 +109,6 @@ export const TEXTOS_PAINEL_COMERCIAL = {
   "Para atribuir, abra o lead e use o botão “Atribuir corretor”.": { es: "Para asignar, abre el lead y usa el botón “Asignar corredor”." },
   "Parado (mediana)": { es: "Detenido (mediana)" },
   "Parados": { es: "Detenidos" },
-  "Pelo corretor gravado no lead pela roleta.": { es: "Por el corredor guardado en el lead por la ruleta." },
   "Perdidos por etapa de saída": { es: "Perdidos por etapa de salida" },
   "Perdidos por motivo": { es: "Perdidos por motivo" },
   "Peso": { es: "Peso" },
@@ -164,4 +163,6 @@ export const TEXTOS_PAINEL_COMERCIAL = {
   "sem régua": { es: "sin secuencia" },
   "Roleta de corretores": { es: "Ruleta de corredores" },
   "Funil, origem, ligações do discador, disparos, roleta de corretores e ranking numa tela só, em Análise.": { es: "Embudo, origen, llamadas del marcador, envíos, ruleta de corredores y ranking en una sola pantalla, en Análisis." },
+  "Pelo corretor da roleta vigente na data de cada visita.": { es: "Por el corredor de la ruleta vigente en la fecha de cada visita." },
+  "Este lead já tem corretor; use Atribuir fora da roleta (com motivo).": { es: "Este lead ya tiene corredor; use Asignar fuera de la ruleta (con motivo)." },
 };

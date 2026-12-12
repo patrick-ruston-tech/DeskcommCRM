@@ -353,13 +353,13 @@ export default async function PainelComercial({
     }
 
     if (aba === "ranking" && recorte) {
-      const corretores = rankingDeCorretores(visitas);
+      const corretores = rankingDeCorretores(visitas, dadosBase?.atribuicoes ?? []);
       const quemMoveu = rankingDeQuemMoveu(visitas);
       const nomes = await nomesDeUsuarios(db, org.orgId, quemMoveu.map((r) => r.nome).filter((x) => x !== "—"));
       const ligacoes = await consultarLigacoes(db, org.orgId, config.campanhas_3c, janela, fuso);
       return (
         <>
-          <Secao titulo={t("Corretores")} nota={t("Pelo corretor gravado no lead pela roleta.")}>
+          <Secao titulo={t("Corretores")} nota={t("Pelo corretor da roleta vigente na data de cada visita.")}>
             <Tabela
               colunas={[t("Corretor"), t("Visitas agendadas"), t("Visitas realizadas")]}
               linhas={corretores.map((r) => [r.nome === SEM_CORRETOR ? t("sem corretor") : r.nome, n.format(r.visitas_agendadas), n.format(r.visitas_realizadas)])}

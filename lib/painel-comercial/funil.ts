@@ -10,14 +10,19 @@
  *    como Safira (`empreendimento.ts`, a mesma da roleta).
  *  - ORIGEM: teste fica FORA de tudo; repescagem = importação de base; o resto
  *    é tráfego/mídia (`categoriaDaOrigem`).
- *  - PERDIDOS da migração (`lost_reason = moved_to_another_pipeline`) não contam.
- *  - VISITA = entrada (`stage_changed`) numa etapa cujo nome está na
- *    configuração (`etapas.visita_agendada` / `visita_realizada`).
+ *  - O lead que SAIU por troca de funil (`MOTIVO_DA_TRANSFERENCIA`) fica fora
+ *    de TODAS as contas: ele continua vivo no funil de destino, como outro lead.
+ *  - ENTRADA numa etapa = `stage_changed` para ela, ou o NASCIMENTO do lead
+ *    nela (a etapa inicial).
+ *  - VISITA = entrada numa etapa cujo nome está na configuração
+ *    (`etapas.visita_agendada` / `visita_realizada`).
+ *  - CORRETOR da visita = o do log da roleta vigente na data da visita.
  */
+import { MOTIVO_DA_TRANSFERENCIA } from "@/lib/leads/motivo-da-perda";
+
 import type { ConfigDoPainel } from "./config";
 import { empreendimentoDoLead } from "./empreendimento";
 
-export const MOTIVO_DA_MIGRACAO = "moved_to_another_pipeline";
 export const GRUPO_SAFIRA = "safira";
 
 export type CategoriaDaOrigem = "trafego" | "repescagem" | "teste";
@@ -45,6 +50,13 @@ export interface EntradaDeEtapa {
   stage_id: string;
   em: string;
   por: string | null;
+}
+
+/** Uma atribuição do log da roleta: a partir de `em`, o lead é deste corretor. */
+export interface AtribuicaoDoLog {
+  lead_id: string;
+  em: string;
+  corretor: string | null;
 }
 
 export interface EtapaDoPainel {
@@ -153,6 +165,7 @@ export interface Base {
   entradas: EntradaDeEtapa[];
   etapas: EtapaDoPainel[];
   funis: FunilDoPainel[];
+  atribuicoes: AtribuicaoDoLog[];
 }
 
 export interface Recorte {
@@ -165,9 +178,14 @@ export interface Recorte {
   categoria: Map<string, CategoriaDaOrigem>;
 }
 
+function saiuPorTroca(l: Pick<LeadDoPainel, "status" | "lost_reason">): boolean {
+  return l.status === "lost" && l.lost_reason === MOTIVO_DA_TRANSFERENCIA;
+}
+
 export function recortar(base: Base, config: ConfigDoPainel, filtros: Filtros, janela: JanelaDoPainel): Recorte {
   const categoria = new Map<string, CategoriaDaOrigem>();
   const leads = base.leads.filter((l) => {
+    if (saiuPorTroca(l)) return false;
     const c = categoriaDaOrigem(l, config.origem);
     categoria.set(l.id, c);
     if (c === "teste") return false;
@@ -231,7 +249,6 @@ function diasParado(l: LeadDoPainel, agora: Date): number {
   return Number.isNaN(desde) ? 0 : Math.max(0, (agora.getTime() - desde) / DIA_MS);
 }
 
-const contaNoAtual = (l: LeadDoPainel) => !(l.status === "lost" && l.lost_reason === MOTIVO_DA_MIGRACAO);
 
 export function agregarFunil(
   base: Base,
@@ -271,7 +288,7 @@ export function agregarFunil(
           if (anterior && anterior.size) conversao = [...anterior].filter((l) => aqui.has(l)).length / anterior.size;
           anterior = aqui;
         }
-        const nela = leads.filter((l) => l.stage_id === etapa.id && contaNoAtual(l));
+        const nela = leads.filter((l) => l.stage_id === etapa.id);
         const atuais = etapa.is_won || etapa.is_lost ? nela.length : nela.filter((l) => l.status === "open").length;
         return {
           id: etapa.id,
@@ -287,7 +304,7 @@ export function agregarFunil(
 
       const dias = abertos.map((l) => diasParado(l, agora));
       const perdidosNoPeriodo = leads.filter(
-        (l) => l.status === "lost" && l.lost_reason !== MOTIVO_DA_MIGRACAO && dentro(l.closed_at, janela),
+        (l) => l.status === "lost" && dentro(l.closed_at, janela),
       );
       const conta = (valores: string[]) => {
         const m = new Map<string, number>();
@@ -455,9 +472,25 @@ export interface LinhaDoRanking {
 
 export const SEM_CORRETOR = "sem corretor";
 
-/** Corretores: pelo `custom_fields.corretor_nome` do lead (gravado pela roleta). */
-export function rankingDeCorretores(visitas: Visita[]): LinhaDoRanking[] {
-  return rankingPor(visitas, (v) => v.lead.campos.corretor_nome?.trim() || SEM_CORRETOR);
+/**
+ * Corretores: cada visita vai para o corretor do LOG da roleta vigente na data
+ * dela (a última atribuição com data menor ou igual), e não para o corretor de
+ * hoje — uma troca posterior não leva as visitas antigas junto. Sem atribuição
+ * anterior, "sem corretor".
+ */
+export function rankingDeCorretores(visitas: Visita[], atribuicoes: readonly AtribuicaoDoLog[]): LinhaDoRanking[] {
+  const porLead = new Map<string, AtribuicaoDoLog[]>();
+  for (const a of atribuicoes) porLead.set(a.lead_id, [...(porLead.get(a.lead_id) ?? []), a]);
+  for (const lista of porLead.values()) lista.sort((x, y) => ms(x.em) - ms(y.em));
+  const corretorEm = (v: Visita) => {
+    let vigente: string | null = null;
+    for (const a of porLead.get(v.lead.id) ?? []) {
+      if (ms(a.em) > ms(v.em)) break;
+      vigente = a.corretor?.trim() || null;
+    }
+    return vigente ?? SEM_CORRETOR;
+  };
+  return rankingPor(visitas, corretorEm);
 }
 
 /** Quem moveu o lead para a etapa de visita (o id do usuário; a tela põe o nome). */

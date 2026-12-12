@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { configPadrao } from "./config";
+import { configSchema } from "./config";
 import { agregarDisparos, marcadorNoNome, SEM_ONDA } from "./disparos";
 import {
   agregarFunil,
@@ -17,7 +17,10 @@ import {
 } from "./funil";
 
 const F1 = "f1";
-const config = configPadrao();
+// As listas da Macro vêm da configuração (o padrão do schema é vazio).
+const config = configSchema.parse({
+  origem: { repescagem: ["cv-lista-3c-arielle", "cv-ataque-0912", "safira-base-antiga"], teste: ["webchat"] },
+});
 const janela = { inicio: new Date("2026-12-01T03:00:00Z"), fim: new Date("2026-12-15T03:00:00Z") };
 const agora = new Date("2026-12-14T12:00:00Z");
 
@@ -65,6 +68,15 @@ const base: Base = {
     { lead_id: "w", stage_id: "e2", em: "2026-12-06T00:00:00Z", por: "u1" },
     // fora do período: não conta
     { lead_id: "c", stage_id: "e2", em: "2026-11-20T00:00:00Z", por: "u1" },
+    // o lead que saiu por troca de funil não conta em nada
+    { lead_id: "m", stage_id: "e1", em: "2026-12-05T12:00:00Z", por: "u1" },
+    { lead_id: "m", stage_id: "e2", em: "2026-12-06T12:00:00Z", por: "u1" },
+  ],
+  atribuicoes: [
+    { lead_id: "a", em: "2026-12-13T00:00:00Z", corretor: "Corretor 1" },
+    // depois da visita: não leva a visita antiga
+    { lead_id: "a", em: "2026-12-14T07:00:00Z", corretor: "Corretor 2" },
+    { lead_id: "b", em: "2026-12-13T00:00:00Z", corretor: "Corretor 2" },
   ],
 };
 
@@ -78,8 +90,10 @@ describe("origem do lead", () => {
     expect(categoriaDaOrigem({ source: "meta-ads", tags: [] }, config.origem)).toBe("trafego");
   });
 
-  it("o recorte tira os leads de teste e aplica os filtros", () => {
+  it("o recorte tira os leads de teste e os que saíram por troca de funil, e aplica os filtros", () => {
     expect(recortar(base, config, todos, janela).leads.map((l) => l.id)).not.toContain("w");
+    expect(recortar(base, config, todos, janela).leads.map((l) => l.id)).not.toContain("m");
+    expect(recortar(base, config, todos, janela).entradas.map((e) => e.lead_id)).not.toContain("m");
     expect(recortar(base, config, { empreendimento: "todos", fonte: "repescagem" }, janela).leads.map((l) => l.id).sort()).toEqual(["c", "s"]);
     expect(recortar(base, config, { empreendimento: GRUPO_SAFIRA, fonte: "todas" }, janela).leads.map((l) => l.id)).toEqual(["s"]);
   });
@@ -127,7 +141,7 @@ describe("visitas, origem e ranking", () => {
       "visita_realizada:b",
     ]);
     expect(numerosDoTopo(recorte, visitas, janela)).toEqual({
-      leads_trafego: 4,
+      leads_trafego: 3,
       leads_repescagem: 1,
       visitas_agendadas: 2,
       visitas_realizadas: 1,
@@ -142,13 +156,11 @@ describe("visitas, origem e ranking", () => {
     expect(campo("cluster_origem").linhas[0]).toEqual({ valor: "investidor", leads_novos: 1, visitas_agendadas: 1, visitas_realizadas: 0 });
   });
 
-  it("ranking de corretores pelo campo gravado pela roleta", () => {
-    expect(rankingDeCorretores(visitas)).toEqual(
-      expect.arrayContaining([
-        { nome: "Corretor 1", visitas_agendadas: 1, visitas_realizadas: 0 },
-        { nome: SEM_CORRETOR, visitas_agendadas: 1, visitas_realizadas: 1 },
-      ]),
-    );
+  it("ranking de corretores pelo log da roleta vigente na data da visita", () => {
+    expect(rankingDeCorretores(visitas, base.atribuicoes)).toEqual([
+      { nome: SEM_CORRETOR, visitas_agendadas: 1, visitas_realizadas: 1 },
+      { nome: "Corretor 1", visitas_agendadas: 1, visitas_realizadas: 0 },
+    ]);
   });
 });
 

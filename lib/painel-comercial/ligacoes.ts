@@ -30,6 +30,13 @@ import { diaNoFuso } from "./funil";
 
 export const EVENTO_DE_LIGACAO = "3c.call-history-was-created";
 
+/**
+ * O fuso de uma `call_date` SEM offset. Nas 3.008 ligações reais da Macro
+ * (10 a 12/12) ela sempre veio em UTC com `Z`, um minuto antes da chegada do
+ * evento; se um dia vier sem offset, é hora local do discador (Brasil), não UTC.
+ */
+export const FUSO_DO_DISCADOR = "America/Sao_Paulo";
+
 /** A tabulação que conta como conexão (métrica 4). */
 export const TABULACAO_DE_CONEXAO = "conectou";
 
@@ -209,7 +216,12 @@ export async function lerTentativas(
           and w.payload_parsed->'call-history-was-created'->'callHistory'->'campaign'->>'id' = any($3::text[])
      ), t as (
        select coalesce(
-                case when (h->>'call_date') ~ '^\\d{4}-\\d{2}-\\d{2}' then (h->>'call_date')::timestamptz end,
+                case
+                  when (h->>'call_date') ~ '^\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}.*(Z|[+-]\\d{2}(:?\\d{2})?)$'
+                    then (h->>'call_date')::timestamptz
+                  when (h->>'call_date') ~ '^\\d{4}-\\d{2}-\\d{2}'
+                    then (h->>'call_date')::timestamp at time zone $6
+                end,
                 received_at) as em,
               h->'campaign'->>'id' as campanha_id,
               h->'campaign'->>'name' as campanha,
@@ -225,7 +237,14 @@ export async function lerTentativas(
             tabulacao, desligamento, identificador
        from t
       where em >= $4::timestamptz and em < $5::timestamptz`,
-    [organizationId, EVENTO_DE_LIGACAO, campanhas.map(String), janela.inicio.toISOString(), janela.fim.toISOString()],
+    [
+      organizationId,
+      EVENTO_DE_LIGACAO,
+      campanhas.map(String),
+      janela.inicio.toISOString(),
+      janela.fim.toISOString(),
+      FUSO_DO_DISCADOR,
+    ],
   );
 }
 

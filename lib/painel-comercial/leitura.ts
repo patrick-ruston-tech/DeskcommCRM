@@ -13,6 +13,7 @@
 import type { Db } from "@/lib/db";
 
 import {
+  type AtribuicaoDoLog,
   CAMPOS_DE_ORIGEM,
   type Base,
   type EntradaDeEtapa,
@@ -21,13 +22,13 @@ import {
   type JanelaDoPainel,
   type LeadDoPainel,
 } from "./funil";
-import { CAMPO_CORRETOR_NOME } from "./roleta-servidor";
+import { ATIVIDADE_DA_ROLETA, CAMPO_CORRETOR_NOME } from "./roleta-servidor";
 
 const iso = (coluna: string) => `to_char(${coluna} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 
 export async function lerBase(db: Db, organizationId: string, janela: JanelaDoPainel): Promise<Base> {
   const chaves = [...CAMPOS_DE_ORIGEM, CAMPO_CORRETOR_NOME];
-  const [leads, entradas, etapas, funis] = await Promise.all([
+  const [leads, mudancas, nascimentos, etapas, funis, atribuicoes] = await Promise.all([
     db.query<LeadDoPainel>(
       `select id::text as id, pipeline_id::text as pipeline_id, stage_id::text as stage_id, status,
               coalesce(tags, '{}') as tags, source, lost_reason, lost_from_stage_id::text as lost_from_stage_id,
@@ -51,6 +52,26 @@ export async function lerBase(db: Db, organizationId: string, janela: JanelaDoPa
           and coalesce(payload->>'to_stage_id', payload->>'para') is not null`,
       [organizationId, janela.inicio.toISOString(), janela.fim.toISOString()],
     ),
+    // O nascimento também é entrada: o lead criado no período entra na etapa
+    // INICIAL dele — a de origem da primeira mudança de etapa, ou a atual se
+    // nunca mudou. Pela própria linha do lead (e não pela atividade
+    // `lead_created`, que nem todo caminho de criação emite e que não traz a etapa).
+    db.query<EntradaDeEtapa>(
+      `select l.id::text as lead_id,
+              coalesce(
+                (select coalesce(a.payload->>'from_stage_id', a.payload->>'de')
+                   from public.crm_lead_activities a
+                  where a.organization_id = l.organization_id and a.lead_id = l.id and a.type = 'stage_changed'
+                  order by a.performed_at
+                  limit 1),
+                l.stage_id::text) as stage_id,
+              ${iso("l.created_at")} as em,
+              null::text as por
+         from public.crm_leads l
+        where l.organization_id = $1
+          and l.created_at >= $2::timestamptz and l.created_at < $3::timestamptz`,
+      [organizationId, janela.inicio.toISOString(), janela.fim.toISOString()],
+    ),
     db.query<EtapaDoPainel>(
       `select id::text as id, pipeline_id::text as pipeline_id, name as nome, position as posicao, is_won, is_lost
          from public.crm_stages
@@ -63,8 +84,16 @@ export async function lerBase(db: Db, organizationId: string, janela: JanelaDoPa
         where organization_id = $1 and not is_archived`,
       [organizationId],
     ),
+    // O log da roleta até o fim da janela: o ranking credita cada visita ao
+    // corretor vigente NA DATA dela. Só o nome gravado na linha, nada do lead.
+    db.query<AtribuicaoDoLog>(
+      `select lead_id::text as lead_id, ${iso("performed_at")} as em, payload->>'corretor_nome' as corretor
+         from public.crm_lead_activities
+        where organization_id = $1 and type = $2 and performed_at < $3::timestamptz`,
+      [organizationId, ATIVIDADE_DA_ROLETA, janela.fim.toISOString()],
+    ),
   ]);
-  return { leads, entradas, etapas, funis };
+  return { leads, entradas: [...mudancas, ...nascimentos.filter((n) => n.stage_id)], etapas, funis, atribuicoes };
 }
 
 /** Nomes dos usuários (quem moveu o lead), pela função do baseline. */
