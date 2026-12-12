@@ -145,7 +145,16 @@ export function ChatThread({
   const notes = useConversationNotes(conversationId);
   // Uma fonte para o fio e a lateral: uma leitura da rota por abertura, e as
   // notas desta conversa publicadas ao vivo (a lateral acompanha criar/apagar).
-  const todasDoLead = useNotasDoLead(conversationId);
+  // O piso de `inbox.notes.view` (agent+), pelo papel: viewer e suporte só
+  // leitura não carregam notas desta conversa, e não chamam a rota das de fora.
+  const podeLerNotasDoLead =
+    (currentUser.is_platform_admin === true && !currentUser.support) ||
+    (activeOrg != null && ROLE_RANK[activeOrg.role] >= ROLE_RANK.agent);
+  const todasDoLead = useNotasDoLead(
+    conversationId,
+    podeLerNotasDoLead,
+    `${currentUser.id}:${activeOrg?.orgId ?? ""}`,
+  );
   usePublicarNotasDaConversa(conversationId, notes);
   const passagens = usePassagensDaConversa(conversationId);
   const claim = useClaimConversation();

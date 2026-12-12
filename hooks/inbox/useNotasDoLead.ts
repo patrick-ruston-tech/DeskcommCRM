@@ -38,6 +38,8 @@ const servidor = new Map<string, Entrada>();
 const locais = new Map<string, Note[]>();
 const ouvintes = new Set<() => void>();
 let versao = 0;
+/** Quem leu (usuário:organização). Trocou → o armazém é zerado antes de ler. */
+let escopoAtual: string | null = null;
 
 function avisar(): void {
   versao += 1;
@@ -78,12 +80,34 @@ export function carregarNotasDoLead(conversationId: string, agora: number = Date
     });
 }
 
-/** Todas as notas do lead vistas desta conversa (desta, irmãs, negócio), como o servidor devolveu. */
-export function useNotasDoLead(conversationId: string | null): NotaDoLead[] {
+/**
+ * Todas as notas do lead vistas desta conversa (desta, irmãs, negócio), como o servidor devolveu.
+ *
+ * `podeLer` é o piso de `inbox.notes.view` (agent+, ou admin de plataforma fora
+ * de acompanhamento), calculado por quem chama a partir do papel — os dublês de
+ * `useAuth` dos testes do fio e da lateral não expõem `usePermission`. Abaixo
+ * dele (viewer, suporte só leitura) a rota nem é chamada: é o mesmo
+ * comportamento das notas desta conversa, que também não carregam aí.
+ */
+export function useNotasDoLead(
+  conversationId: string | null,
+  podeLer: boolean = true,
+  escopo: string | null = null,
+): NotaDoLead[] {
   useSyncExternalStore(assinar, lerVersao, lerVersao);
   useEffect(() => {
-    if (conversationId) carregarNotasDoLead(conversationId);
-  }, [conversationId]);
+    // Trocou de usuário ou de organização (inclusive entrar/sair de
+    // acompanhamento): nada lido antes serve, nem como cache.
+    if (escopo !== null && escopo !== escopoAtual) {
+      if (escopoAtual !== null) {
+        servidor.clear();
+        locais.clear();
+      }
+      escopoAtual = escopo;
+    }
+    if (conversationId && podeLer) carregarNotasDoLead(conversationId);
+  }, [conversationId, podeLer, escopo]);
+  if (!podeLer) return VAZIO;
   return (conversationId && servidor.get(conversationId)?.notas) || VAZIO;
 }
 
@@ -120,6 +144,7 @@ export function useNotasDaConversaPublicadas(conversationId: string | null): Not
 
 /** Só para testes: zera o armazém entre casos. */
 export function __zerarNotasDoLead(): void {
+  escopoAtual = null;
   servidor.clear();
   locais.clear();
   avisar();

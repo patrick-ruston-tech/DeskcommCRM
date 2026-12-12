@@ -1246,6 +1246,10 @@ export function CRMSidePanel({
   // quem responde "posso mudar a carteira DESTE cliente?" é o servidor, no
   // `pode_alterar` do GET, e o `CartaoDaCarteira` lê essa resposta (#3746).
   const podeVerCarteira = (user.is_platform_admin && !user.support) || roleAtLeast(activeOrg?.role, "agent");
+  // Notas do lead: o piso de `inbox.notes.view` (agent+). Viewer e suporte só
+  // leitura não leem nota interna — nem desta conversa, nem das irmãs —, e a
+  // rota (`requireRole("agent")`) recusaria com 403.
+  const podeLerNotasDoLead = (user.is_platform_admin && !user.support) || roleAtLeast(activeOrg?.role, "agent");
   // A BIBLIOTECA do acervo é `manager`+ — a página `/app/ai/knowledge/sources`
   // redireciona o resto para /403 e o GET do conteúdo cobra o mesmo papel. A
   // CONSULTA ao lado é `agent`+ (a rota de busca). É por isso que a régua do
@@ -1663,7 +1667,7 @@ export function CRMSidePanel({
           podeEditar={podeEditarValor && !readonly}
         />
         {/* As notas do lead de TODAS as conversas dele e do negócio (12/12). */}
-        <NotasDoLeadNoPainel key={`notas-${conversation.id}`} conversationId={conversation.id} />
+        <NotasDoLeadNoPainel key={`notas-${conversation.id}`} conversationId={conversation.id} podeLer={podeLerNotasDoLead} escopo={`${user.id}:${activeOrg?.orgId ?? ""}`} />
         <Separator />
       </>
     ) : null,

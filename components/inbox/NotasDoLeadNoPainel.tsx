@@ -31,16 +31,26 @@ interface ItemDoPainel {
   procedencia: string | null;
 }
 
-export function NotasDoLeadNoPainel({ conversationId }: { conversationId: string }) {
+export function NotasDoLeadNoPainel({
+  conversationId,
+  podeLer,
+  escopo = null,
+}: {
+  conversationId: string;
+  podeLer: boolean;
+  /** usuário:organização — trocar zera o cache das notas do lead. */
+  escopo?: string | null;
+}) {
   const t = useT();
   const localeDaData = useLocaleDeData();
   // A MESMA fonte do fio: uma leitura por abertura, e as notas desta conversa
   // ao vivo quando o fio está montado (criar/apagar aparece aqui na hora).
-  const doServidor = useNotasDoLead(conversationId);
+  const doServidor = useNotasDoLead(conversationId, podeLer, escopo);
   const publicadas = useNotasDaConversaPublicadas(conversationId);
   const [todas, setTodas] = useState(false);
 
   const itens = useMemo<ItemDoPainel[]>(() => {
+    if (!podeLer) return [];
     const destaConversa = publicadas
       ? publicadas.map((n) => ({ id: n.id, body: n.body, autor: n.created_by_name, quando: n.created_at, procedencia: null }))
       : doServidor
@@ -54,7 +64,7 @@ export function NotasDoLeadNoPainel({ conversationId }: { conversationId: string
     return [...destaConversa, ...deFora]
       .filter((n) => n.body.trim() !== "")
       .sort((a, b) => new Date(b.quando).getTime() - new Date(a.quando).getTime());
-  }, [doServidor, publicadas, t]);
+  }, [doServidor, publicadas, t, podeLer]);
 
   if (itens.length === 0) return null;
   const visiveis = todas ? itens : itens.slice(0, NOTAS_NO_PAINEL);

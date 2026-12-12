@@ -51,7 +51,7 @@ describe("notas do lead: uma fonte", () => {
     const { rerender } = render(
       <>
         <Fio notas={[]} />
-        <NotasDoLeadNoPainel conversationId={CONVERSA} />
+        <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
       </>,
     );
     await waitFor(() => expect(screen.getByText("nota da conversa irmã")).toBeTruthy());
@@ -59,7 +59,7 @@ describe("notas do lead: uma fonte", () => {
     rerender(
       <>
         <Fio notas={[nota("n1", "nota daqui", "2026-12-01T10:00:00.000Z")]} />
-        <NotasDoLeadNoPainel conversationId={CONVERSA} />
+        <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
       </>,
     );
     await waitFor(() => expect(screen.getByText("nota daqui")).toBeTruthy());
@@ -72,7 +72,7 @@ describe("notas do lead: uma fonte", () => {
     const { rerender } = render(
       <>
         <Fio notas={um} />
-        <NotasDoLeadNoPainel conversationId={CONVERSA} />
+        <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
       </>,
     );
     await waitFor(() => expect(screen.getByText("primeira")).toBeTruthy());
@@ -80,7 +80,7 @@ describe("notas do lead: uma fonte", () => {
       rerender(
         <>
           <Fio notas={dois} />
-          <NotasDoLeadNoPainel conversationId={CONVERSA} />
+          <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
         </>,
       );
     });
@@ -89,7 +89,7 @@ describe("notas do lead: uma fonte", () => {
       rerender(
         <>
           <Fio notas={um} />
-          <NotasDoLeadNoPainel conversationId={CONVERSA} />
+          <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
         </>,
       );
     });
@@ -102,10 +102,44 @@ describe("notas do lead: uma fonte", () => {
     render(
       <>
         <Fio notas={[nota("n1", "só a daqui", "2026-12-01T10:00:00.000Z")]} />
-        <NotasDoLeadNoPainel conversationId={CONVERSA} />
+        <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer />
       </>,
     );
     await waitFor(() => expect(screen.getByText("só a daqui")).toBeTruthy());
     expect(screen.queryByText("nota da conversa irmã")).toBeNull();
+  });
+
+  it("abaixo de agent (viewer, suporte só leitura): a rota NÃO é chamada e a lateral não mostra nota", async () => {
+    function FioSemPermissao() {
+      useNotasDoLead(CONVERSA, false);
+      return null;
+    }
+    const { container } = render(
+      <>
+        <FioSemPermissao />
+        <NotasDoLeadNoPainel conversationId={CONVERSA} podeLer={false} />
+      </>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-testid=inbox-notas-do-lead]")).toBeNull();
+  });
+
+  it("trocar de usuário ou organização zera o cache: a mesma conversa é relida", async () => {
+    function Leitor({ escopo }: { escopo: string }) {
+      useNotasDoLead(CONVERSA, true, escopo);
+      return null;
+    }
+    const { rerender } = render(<Leitor escopo="u1:orgA" />);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    rerender(<Leitor escopo="u1:orgA" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    rerender(<Leitor escopo="u1:orgB" />);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   });
 });
