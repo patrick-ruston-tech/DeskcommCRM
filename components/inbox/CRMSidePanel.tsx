@@ -2,7 +2,6 @@
 
 import { BotaoMarcarSemInteresse } from "@/components/contacts/BotaoMarcarSemInteresse";
 import { ResumoDaLigacao3C } from "@/components/leads/ResumoDaLigacao3C";
-import { noPilotoDoResumo3C } from "@/lib/leads/piloto-resumo-3c";
 import { CartaoDaCarteira } from "@/components/contacts/CartaoDaCarteira";
 import { RoteirosDoContato } from "@/components/contacts/RoteirosDoContato";
 import { AcervoSearch } from "./AcervoSearch";
@@ -69,6 +68,7 @@ import { rotuloParaAEquipe } from "@/lib/contacts/rotulo-do-contato";
 import { phoneForDisplay } from "@/lib/channels/phone-variants";
 import { AtalhosDoNegocio } from "@/components/kanban/AtalhosDoCard";
 import type { AtalhoDoCard } from "@/lib/leads/atalhos-do-card";
+import { NotasDoLeadNoPainel } from "@/components/inbox/NotasDoLeadNoPainel";
 import { AnotacoesDoCliente } from "@/components/inbox/AnotacoesDoCliente";
 import { VendasDoNegocio } from "@/components/vendas/VendasDoNegocio";
 import { useVendasDoNegocio } from "@/hooks/vendas/useVendasRegistradas";
@@ -1662,6 +1662,8 @@ export function CRMSidePanel({
           usuarioId={user.id}
           podeEditar={podeEditarValor && !readonly}
         />
+        {/* As notas do lead de TODAS as conversas dele e do negócio (12/12). */}
+        <NotasDoLeadNoPainel key={`notas-${conversation.id}`} conversationId={conversation.id} />
         <Separator />
       </>
     ) : null,
@@ -2006,7 +2008,7 @@ export function CRMSidePanel({
                   </div>
                   {a.reason && <div className="mt-0.5 truncate text-muted-foreground">{t(a.reason)}</div>}
                   {/* Resumo da ligação do 3C (fork): mora no payload; o reason só tem o título. */}
-                  {noPilotoDoResumo3C([contactId, negocioAtivoId]) && <ResumoDaLigacao3C payload={a.payload} />}
+                  <ResumoDaLigacao3C payload={a.payload} />
                   {/* `wrap-anywhere`: o nome do token vem do operador (até 100
                       caracteres, sem espaço às vezes) e não pode empurrar o
                       painel para os lados (#5160). */}

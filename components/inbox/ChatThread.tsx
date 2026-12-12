@@ -18,6 +18,8 @@ import { useThreadAutoScroll } from "@/hooks/inbox/useThreadAutoScroll";
 import { useMessagesRealtime } from "@/hooks/inbox/useMessagesRealtime";
 import type { AncoraDaConversa } from "@/hooks/inbox/useRecuperacaoDaConversa";
 import { useConversationNotes } from "@/hooks/inbox/useConversationNotes";
+import { useNotasDoLead } from "@/hooks/inbox/useNotasDoLead";
+import { notasDeFora, type NotaDoLead } from "@/lib/conversas/notas-do-lead";
 import { usePassagensDaConversa } from "@/hooks/inbox/usePassagensDaConversa";
 import { useClaimConversation } from "@/hooks/inbox/useClaimConversation";
 import { useDeleteNote } from "@/hooks/inbox/useDeleteNote";
@@ -67,7 +69,9 @@ interface Props {
 export type ThreadItem =
   | { kind: "message"; ts: string; data: Message }
   | { kind: "note"; ts: string; data: Note }
-  | { kind: "passagem"; ts: string; data: CartaoDaPassagem };
+  | { kind: "passagem"; ts: string; data: CartaoDaPassagem }
+  /** Nota do lead que mora em OUTRA conversa dele ou no negócio (12/12): só leitura no fio. */
+  | { kind: "nota_de_fora"; ts: string; data: NotaDoLead };
 
 /** Intercala mensagens, notas e passagens por timestamp asc (puro, sem I/O — testado em thread-merge.test.ts). */
 export function mergeThreadItems(
@@ -76,11 +80,14 @@ export function mergeThreadItems(
   // Opcional porque o fio existe desde antes da passagem, e uma conversa que
   // nunca saiu do automático não tem nenhuma.
   passagens: CartaoDaPassagem[] = [],
+  // As notas do lead que não são desta conversa. Opcional pelo mesmo motivo.
+  notasDeFora: NotaDoLead[] = [],
 ): ThreadItem[] {
   const items: ThreadItem[] = [
     ...messages.map((data): ThreadItem => ({ kind: "message", ts: data.sent_at, data })),
     ...notes.map((data): ThreadItem => ({ kind: "note", ts: data.created_at, data })),
     ...passagens.map((data): ThreadItem => ({ kind: "passagem", ts: data.criadoEm, data })),
+    ...notasDeFora.map((data): ThreadItem => ({ kind: "nota_de_fora", ts: data.created_at, data })),
   ];
   // Sort estável (Array#sort é estável no V8/Node): empate mantém a ordem de
   // inserção acima — mensagens antes de notas no mesmo instante, e a passagem
@@ -136,6 +143,9 @@ export function ChatThread({
     if (q.error) onFalhaDaLeitura?.(q.error);
   }, [q.error, onFalhaDaLeitura]);
   const notes = useConversationNotes(conversationId);
+  // Releitura quando a contagem desta conversa muda (nota criada/apagada aqui).
+  const todasDoLead = useNotasDoLead(conversationId, notes.length);
+  const notasDoLead = useMemo(() => notasDeFora(todasDoLead), [todasDoLead]);
   const passagens = usePassagensDaConversa(conversationId);
   const claim = useClaimConversation();
   const deleteNote = useDeleteNote(conversationId ?? "");
@@ -203,8 +213,8 @@ export function ChatThread({
   const { falas, reacoesPorAlvo } = useMemo(() => separarReacoes(messages), [messages]);
 
   const items: ThreadItem[] = useMemo(
-    () => mergeThreadItems(falas, notes, cartoes),
-    [falas, notes, cartoes],
+    () => mergeThreadItems(falas, notes, cartoes, notasDoLead),
+    [falas, notes, cartoes, notasDoLead],
   );
 
   const lastItem = items[items.length - 1];
@@ -436,6 +446,10 @@ export function ChatThread({
                     })
                   }
                 />
+              ) : item.kind === "nota_de_fora" ? (
+                // Sem excluir: a nota é de outra conversa (ou do negócio) e a
+                // rota de apagar é a da conversa dela. Lê-se aqui, mexe-se lá.
+                <NoteCard key={`nota-de-fora-${item.data.id}`} note={item.data} />
               ) : item.kind === "note" ? (
                 <NoteCard
                   key={`note-${item.data.id}`}
