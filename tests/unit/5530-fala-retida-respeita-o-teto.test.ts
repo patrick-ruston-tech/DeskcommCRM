@@ -210,7 +210,7 @@ describe("#5530 — a fala retida conta no teto de respostas da conversa", () =>
     expect(c.recebidas).toEqual(["Anotei o seu pedido aqui.", FRASE_DO_TENANT]);
   });
 
-  it("com frase configurada e o modelo calado (seq 0), sai UMA mensagem: a frase, sem piso duplicado", async () => {
+  it("com frase configurada e o modelo calado (seq 0), a decisão arma o piso de reserva e a frase sai uma vez", async () => {
     const c = conversa(N - 1);
     const pendente = criarAvisoDePassagemPendente();
     const promessa = await sendMessage(c, PROMESSA);
