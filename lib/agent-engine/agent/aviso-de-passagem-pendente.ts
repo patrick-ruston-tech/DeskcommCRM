@@ -77,12 +77,24 @@ export type AvisoAntesDaPassagem = {
  * mesmo quando ele já falou no turno — ele é a fala que o modelo escreveu PARA
  * esta passagem e que o gate barrou. Sem texto retido, o piso só entra quando o
  * modelo não disse nada (`jaFalouNoTurno === false`), como era antes do #5525.
+ *
+ * FRASE CONFIGURADA (`ai_agents.config.aviso_de_handoff`): quando o tenant escreveu
+ * a frase do aviso, é ELA que o cliente lê na passagem — o texto retido do modelo
+ * é descartado (consumido, nunca enviado) e o piso sai com a frase do tenant. Sem
+ * isso, a fala do modelo ("vou chamar alguém da equipe…", induzida pela própria
+ * descrição da ferramenta) vencia a frase que o tenant escolheu de propósito.
+ * Sem frase configurada (`fraseConfigurada` falso/ausente), nada muda.
  */
 export function decidirAvisoAntesDaPassagem(
   pendente: AvisoDePassagemPendente,
   jaFalouNoTurno: boolean,
+  fraseConfigurada = false,
 ): AvisoAntesDaPassagem {
   const corpoRetido = pendente.corpo;
   pendente.corpo = null;
+  if (fraseConfigurada && corpoRetido !== null) {
+    // A promessa retida nunca chegou ao cliente: quem avisa agora é a frase do tenant.
+    return { corpoRetido: null, piso: true };
+  }
   return { corpoRetido, piso: !jaFalouNoTurno };
 }
