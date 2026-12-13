@@ -6779,7 +6779,7 @@ async function executarTurnoDoAgente(
             avisoDePassagemPendente,
             seq > 0,
             // A frase do tenant, quando existe, vence a fala retida do modelo.
-            (agentConfig?.fraseDoAviso ?? null) !== null,
+            agentConfig?.fraseDoAviso ?? null,
           );
           // #5530 — a fala retida é RESPOSTA do modelo e conta no teto da conversa
           // como o `send_message`: sem saldo, ela não sai, e a passagem segue.

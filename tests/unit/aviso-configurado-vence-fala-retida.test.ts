@@ -13,8 +13,10 @@
  *
  * ## A regra
  *
- * Com frase configurada, o corpo retido é consumido e DESCARTADO, e o piso sai com a
- * frase do tenant. Sem frase configurada, nada muda (o comportamento do #5525).
+ * Com frase configurada, o corpo retido é consumido e DESCARTADO, e a frase do tenant
+ * ocupa o lugar dele: mesma via, mesmas travas, inclusive o teto de respostas (#5530 —
+ * a prova com o teto está em `5530-fala-retida-respeita-o-teto.test.ts`). Sem frase
+ * configurada, nada muda (o comportamento do #5525).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +36,6 @@ import {
   runBeforeSend,
   type RunBeforeSendArgs,
 } from "@/lib/agent-engine/guardrails/before-send";
-import { textoDoAviso } from "@/lib/escalacao/aviso-ao-lead";
 
 const INBOUND = "lib/agent-engine/agent/inbound-turn.ts";
 
@@ -83,22 +84,26 @@ async function reterFalaDoModelo() {
 describe("frase configurada × fala retida", () => {
   it("corpo retido + frase configurada = só o aviso do tenant (a fala do modelo não sai)", async () => {
     const pendente = await reterFalaDoModelo();
-    expect(decidirAvisoAntesDaPassagem(pendente, false, true)).toEqual({ corpoRetido: null, piso: true });
+    expect(decidirAvisoAntesDaPassagem(pendente, false, FRASE_DO_TENANT)).toEqual({
+      corpoRetido: FRASE_DO_TENANT,
+      piso: false,
+    });
     // consumido: nada fica guardado para uma segunda passagem
     expect(pendente.corpo).toBeNull();
-    // e o piso, com a frase do tenant, é exatamente a frase configurada
-    expect(textoDoAviso("pediu_humano", null, "lead-1", null, FRASE_DO_TENANT)).toBe(FRASE_DO_TENANT);
+    expect(decidirAvisoAntesDaPassagem(pendente, true, FRASE_DO_TENANT)).toEqual({ corpoRetido: null, piso: false });
   });
 
   it("mesmo com o modelo já tendo falado no turno, a promessa retida vira a frase do tenant", async () => {
-    // A retida nunca chegou ao cliente: sem o piso, ele ficaria sem aviso nenhum.
     const pendente = await reterFalaDoModelo();
-    expect(decidirAvisoAntesDaPassagem(pendente, true, true)).toEqual({ corpoRetido: null, piso: true });
+    expect(decidirAvisoAntesDaPassagem(pendente, true, FRASE_DO_TENANT)).toEqual({
+      corpoRetido: FRASE_DO_TENANT,
+      piso: false,
+    });
   });
 
   it("SEM frase configurada, nada muda: a fala retida sai, como no #5525", async () => {
     const pendente = await reterFalaDoModelo();
-    expect(decidirAvisoAntesDaPassagem(pendente, true, false)).toEqual({
+    expect(decidirAvisoAntesDaPassagem(pendente, true, null)).toEqual({
       corpoRetido: FALA_DO_MODELO,
       piso: false,
     });
@@ -107,11 +112,11 @@ describe("frase configurada × fala retida", () => {
   });
 
   it("sem fala retida, a frase configurada não muda o piso (pede humano: piso só quando o modelo calou)", () => {
-    expect(decidirAvisoAntesDaPassagem(criarAvisoDePassagemPendente(), false, true)).toEqual({
+    expect(decidirAvisoAntesDaPassagem(criarAvisoDePassagemPendente(), false, FRASE_DO_TENANT)).toEqual({
       corpoRetido: null,
       piso: true,
     });
-    expect(decidirAvisoAntesDaPassagem(criarAvisoDePassagemPendente(), true, true)).toEqual({
+    expect(decidirAvisoAntesDaPassagem(criarAvisoDePassagemPendente(), true, FRASE_DO_TENANT)).toEqual({
       corpoRetido: null,
       piso: false,
     });
@@ -131,6 +136,7 @@ describe("a fiação no turno", () => {
     expect(chamadas).toHaveLength(1);
     const terceiro = chamadas[0]!.arguments[2];
     expect(terceiro, "a decisão não recebe a frase configurada").toBeDefined();
-    expect(terceiro!.getText(arvore)).toMatch(/fraseDoAviso/);
+    // O texto exato: a frase do agente (ou null), não um booleano derivado dela.
+    expect(terceiro!.getText(arvore)).toBe("agentConfig?.fraseDoAviso ?? null");
   });
 });

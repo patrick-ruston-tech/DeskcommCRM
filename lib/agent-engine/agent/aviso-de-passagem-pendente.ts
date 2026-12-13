@@ -78,23 +78,24 @@ export type AvisoAntesDaPassagem = {
  * esta passagem e que o gate barrou. Sem texto retido, o piso só entra quando o
  * modelo não disse nada (`jaFalouNoTurno === false`), como era antes do #5525.
  *
- * FRASE CONFIGURADA (`ai_agents.config.aviso_de_handoff`): quando o tenant escreveu
- * a frase do aviso, é ELA que o cliente lê na passagem — o texto retido do modelo
- * é descartado (consumido, nunca enviado) e o piso sai com a frase do tenant. Sem
- * isso, a fala do modelo ("vou chamar alguém da equipe…", induzida pela própria
+ * FRASE CONFIGURADA (`ai_agents.config.aviso_de_handoff` e chaves irmãs, lidas por
+ * `lerFraseDoAvisoConfigurada`): quando o tenant escreveu a frase do aviso, é ELA que
+ * o cliente lê no lugar da fala retida do modelo — o texto do modelo é descartado
+ * (consumido, nunca enviado). A frase ocupa o MESMO lugar do corpo retido, então sai
+ * pela mesma via e com as mesmas travas dele, inclusive o teto de respostas (#5530).
+ * Sem isso, a fala do modelo ("vou chamar alguém da equipe…", induzida pela própria
  * descrição da ferramenta) vencia a frase que o tenant escolheu de propósito.
- * Sem frase configurada (`fraseConfigurada` falso/ausente), nada muda.
+ * Sem frase configurada (`null`/ausente), nada muda.
  */
 export function decidirAvisoAntesDaPassagem(
   pendente: AvisoDePassagemPendente,
   jaFalouNoTurno: boolean,
-  fraseConfigurada = false,
+  fraseConfigurada: string | null = null,
 ): AvisoAntesDaPassagem {
   const corpoRetido = pendente.corpo;
   pendente.corpo = null;
-  if (fraseConfigurada && corpoRetido !== null) {
-    // A promessa retida nunca chegou ao cliente: quem avisa agora é a frase do tenant.
-    return { corpoRetido: null, piso: true };
+  if (corpoRetido !== null && fraseConfigurada !== null) {
+    return { corpoRetido: fraseConfigurada, piso: false };
   }
   return { corpoRetido, piso: !jaFalouNoTurno };
 }
