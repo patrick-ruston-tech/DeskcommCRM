@@ -6792,7 +6792,8 @@ async function executarTurnoDoAgente(
                   corpo: {
                     texto: decisao.corpoRetido,
                     travas: {
-                      ...(await travasDoCorpoDoModelo()),
+                      // A frase do tenant é texto do produto: só o teto vale para ela.
+                      ...(decisao.daFraseConfigurada === true ? {} : await travasDoCorpoDoModelo()),
                       ...(tetoDaFalaRetida !== null
                         ? {
                             tetoDeRespostas: {

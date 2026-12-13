@@ -84,9 +84,11 @@ async function reterFalaDoModelo() {
 describe("frase configurada × fala retida", () => {
   it("corpo retido + frase configurada = só o aviso do tenant (a fala do modelo não sai)", async () => {
     const pendente = await reterFalaDoModelo();
+    // piso de reserva: o modelo não tinha falado, então se a frase for barrada o piso sai
     expect(decidirAvisoAntesDaPassagem(pendente, false, FRASE_DO_TENANT)).toEqual({
       corpoRetido: FRASE_DO_TENANT,
-      piso: false,
+      piso: true,
+      daFraseConfigurada: true,
     });
     // consumido: nada fica guardado para uma segunda passagem
     expect(pendente.corpo).toBeNull();
@@ -98,6 +100,7 @@ describe("frase configurada × fala retida", () => {
     expect(decidirAvisoAntesDaPassagem(pendente, true, FRASE_DO_TENANT)).toEqual({
       corpoRetido: FRASE_DO_TENANT,
       piso: false,
+      daFraseConfigurada: true,
     });
   });
 
@@ -124,6 +127,13 @@ describe("frase configurada × fala retida", () => {
 });
 
 describe("a fiação no turno", () => {
+  it("a frase do tenant leva só o teto: as travas de conteúdo do modelo ficam de fora", () => {
+    const texto = readFileSync(join(process.cwd(), INBOUND), "utf8");
+    expect(texto).toContain(
+      "...(decisao.daFraseConfigurada === true ? {} : await travasDoCorpoDoModelo()),",
+    );
+  });
+
   it("o turno informa a frase configurada do agente à decisão (consumo único)", () => {
     const texto = readFileSync(join(process.cwd(), INBOUND), "utf8");
     const arvore = ts.createSourceFile(INBOUND, texto, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);

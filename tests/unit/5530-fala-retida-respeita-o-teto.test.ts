@@ -149,6 +149,13 @@ async function passagem(
   });
 }
 
+/** Um pendente já com corpo (para reusar `passagem` depois de uma decisão feita no teste). */
+function criarPendenteCom(corpo: string | null) {
+  const pendente = criarAvisoDePassagemPendente();
+  pendente.corpo = corpo;
+  return pendente;
+}
+
 beforeEach(() => vi.clearAllMocks());
 
 describe("#5530 — a fala retida conta no teto de respostas da conversa", () => {
@@ -201,6 +208,20 @@ describe("#5530 — a fala retida conta no teto de respostas da conversa", () =>
 
     expect(await passagem(c, pendente, true, FRASE_DO_TENANT)).toEqual({ avisado: true });
     expect(c.recebidas).toEqual(["Anotei o seu pedido aqui.", FRASE_DO_TENANT]);
+  });
+
+  it("com frase configurada e o modelo calado (seq 0), sai UMA mensagem: a frase, sem piso duplicado", async () => {
+    const c = conversa(N - 1);
+    const pendente = criarAvisoDePassagemPendente();
+    const promessa = await sendMessage(c, PROMESSA);
+    reterPromessaDePassagem(pendente, promessa.status === "vetoed" ? promessa.code : undefined, PROMESSA);
+
+    // O que o `execute` faz: a frase no lugar da retida; o piso só se ela não saiu.
+    const decisao = decidirAvisoAntesDaPassagem(pendente, false, FRASE_DO_TENANT);
+    expect(decisao).toEqual({ corpoRetido: FRASE_DO_TENANT, piso: true, daFraseConfigurada: true });
+    const desfecho = await passagem(c, criarPendenteCom(decisao.corpoRetido), false, FRASE_DO_TENANT);
+    expect(desfecho).toEqual({ avisado: true });
+    expect(c.recebidas).toEqual([FRASE_DO_TENANT]);
   });
 
   it("controle: o mesmo pool e o mesmo teto vetam o send_message na N+1 (a sonda conta de verdade)", async () => {
