@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   // O modelo aprovado sincronizado traz o `example` que a revisão recebeu. O
   // caso "sem example" mede o modelo antigo/importado que não o guardou.
   semExemplo: false,
+  // Status do modelo DESTA conexão — PENDING/IN_APPEAL travam o Editar.
+  status: "APPROVED",
 }));
 
 vi.mock("@/hooks/auth/AuthProvider", async (original) => ({
@@ -55,7 +57,7 @@ vi.mock("@/hooks/channels/useTemplates", () => ({
           {
             name: "boas_vindas",
             language: "pt_BR",
-            status: "APPROVED",
+            status: h.status,
             category: "UTILITY",
             rejectedReason: null,
             qualityScore: "GREEN",
@@ -113,6 +115,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.localeDaOrg = null;
   h.semExemplo = false;
+  h.status = "APPROVED";
 });
 
 function montar() {
@@ -252,6 +255,33 @@ describe("tela do canal oficial direto — gestão de modelo", () => {
     fireEvent.click(screen.getByTestId("btn-criar-modelo"));
     const form = document.querySelector('[data-formulario-do-modelo="criar"]') as HTMLElement;
     expect((within(form).getByLabelText("Idioma") as HTMLSelectElement).value).toBe("en");
+  });
+
+  it("⭐ modelo em análise (PENDING / IN_APPEAL) trava o Editar e diz por quê", () => {
+    for (const status of ["PENDING", "IN_APPEAL"]) {
+      h.status = status;
+      const { unmount } = montar();
+      const card = screen.getAllByTestId("template-card")[0] as HTMLElement;
+      const editar = within(card).getByRole("button", { name: "Editar" }) as HTMLButtonElement;
+      expect(editar.disabled, status).toBe(true);
+      expect(within(card).getByTestId("aviso-em-analise").textContent).toBe(
+        "A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.",
+      );
+      // Apagar segue disponível: a Meta deixa apagar modelo em análise.
+      expect((within(card).getByRole("button", { name: "Apagar" }) as HTMLButtonElement).disabled).toBe(false);
+      unmount();
+    }
+  });
+
+  it("modelo aprovado, recusado ou pausado segue editável e sem o aviso", () => {
+    for (const status of ["APPROVED", "REJECTED", "PAUSED"]) {
+      h.status = status;
+      const { unmount } = montar();
+      const card = screen.getAllByTestId("template-card")[0] as HTMLElement;
+      expect((within(card).getByRole("button", { name: "Editar" }) as HTMLButtonElement).disabled, status).toBe(false);
+      expect(within(card).queryByTestId("aviso-em-analise")).toBeNull();
+      unmount();
+    }
   });
 
   it("⭐ modelo de OUTRA conexão aparece sem Editar nem Apagar", () => {
