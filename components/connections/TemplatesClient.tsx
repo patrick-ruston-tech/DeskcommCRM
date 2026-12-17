@@ -22,11 +22,12 @@ import { apiClient } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/types";
 import { PencilSimple, Trash } from "@/lib/ui/icons";
 
-/** Só APPROVED pode ser disparado — o resto é informação, não opção. */
+/** A Meta recusa editar a definição enquanto ela está em análise ou em recurso. */
 function emAnalise(status: string): boolean {
   return status === "PENDING" || status === "IN_APPEAL";
 }
 
+/** Só APPROVED pode ser disparado — o resto é informação, não opção. */
 function statusTone(status: string): "default" | "secondary" | "destructive" | "outline" {
   if (status === "APPROVED") return "default";
   if (status === "REJECTED" || status === "DISABLED") return "destructive";
