@@ -1557,7 +1557,7 @@ async function resolveFlowSendBody(
    * teste poder provar o payload sem tocar em ambiente.
    */
   assinarMidiaDaResposta: AssinadorDeMidiaDaResposta = assinadorDoStorage,
-  ambiente: AmbienteDoModelo = { agora: new Date(), renovar: renovarEspelhoDosModelos },
+  ambiente: AmbienteDoModelo,
 ): Promise<PassoSemIa | null> {
   // O `fixed_body` já chega renderizado do enfileiramento (`lib/followup/engine.ts`),
   // ou é a confirmação, que é dado do contato. Renderizar de novo leria o que veio
