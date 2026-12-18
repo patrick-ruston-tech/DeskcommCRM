@@ -60,6 +60,7 @@ import { isStatusSendable } from '@/lib/channels/meta/template-binding';
 import { deriveTemplateContract } from '@/lib/channels/meta/template-contract';
 import {
   resolverVariaveisDoModelo,
+  midiaDoCabecalhoDoModelo,
   variaveisDoModeloSchema,
   type VariaveisDoModelo,
 } from '@/lib/channels/meta/variaveis-do-fluxo';
@@ -1700,7 +1701,14 @@ async function resolveModeloAprovado(
   let values: Record<string, string> = {};
   if (contrato.slots.length > 0) {
     const dados = await dadosParaVariaveis(pool, tenantId, alvoDasVariaveis.contactId);
-    const resolucao = resolverVariaveisDoModelo(contrato, alvoDasVariaveis.variaveis, dados);
+    // O cabeçalho de mídia sai com a mídia do PRÓPRIO modelo aprovado (o link
+    // de exemplo que o espelho desta conexão guarda) — ver `midiaDoCabecalhoDoModelo`.
+    const resolucao = resolverVariaveisDoModelo(
+      contrato,
+      alvoDasVariaveis.variaveis,
+      dados,
+      midiaDoCabecalhoDoModelo(linha.components, new Date()),
+    );
     if (!resolucao.ok) {
       return {
         tipo: 'recusado',
