@@ -126,11 +126,13 @@ type EntregaDoPush = {
 
 export const EVENTO_DE_ENTREGA_DO_PUSH = "push.entrega";
 
-/** A conversa do aviso, quando a tag aponta uma (`msg:<id>`, `mention:<id>`). */
+/** A conversa do aviso, quando a tag aponta uma (`msg:<id>`, `msg-new:<id>`, `mention:<id>`). */
 function conversaDaTag(tag: string | undefined): string | null {
   if (!tag) return null;
   const [prefixo, id] = tag.split(":");
-  if ((prefixo === "msg" || prefixo === "mention") && id && /^[0-9a-f-]{36}$/i.test(id)) return id;
+  if ((prefixo === "msg" || prefixo === "msg-new" || prefixo === "mention") && id && /^[0-9a-f-]{36}$/i.test(id)) {
+    return id;
+  }
   return null;
 }
 

@@ -104,6 +104,17 @@ describe("push.entrega", () => {
     expect(gravados[0]!.payload).toMatchObject({ gone: 1, failed: 0, falhas: [{ status: 410 }] });
   });
 
+  it("tag de conversa (msg, msg-new, mention) leva conversation_id — a policy esconde do atendente que não a vê", async () => {
+    const conv = "7d826d34-cdda-4e87-8b70-243045ed4abc";
+    for (const prefixo of ["msg", "msg-new", "mention"]) {
+      sendNotification.mockResolvedValueOnce({ statusCode: 201 });
+      const { admin, gravados } = adminFalso([{ id: "s1", user_id: "u-ari", endpoint: FCM }]);
+      vi.mocked(createAdminClient).mockReturnValue(admin as never);
+      await enviarPushAoUsuario("org-1", "u-ari", { title: "t", body: "b", tag: `${prefixo}:${conv}` });
+      expect(gravados[0]!.payload).toMatchObject({ conversation_id: conv, tag: `${prefixo}:${conv}` });
+    }
+  });
+
   it("sem inscrição: grava o pulo com quem era o destinatário", async () => {
     const { gravados } = await enviar([]);
     expect(gravados[0]!.payload).toMatchObject({ usuarios: ["u-ari"], inscricoes: 0, sent: 0, pulo: "sem_inscricao" });
