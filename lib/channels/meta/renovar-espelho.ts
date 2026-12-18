@@ -12,8 +12,11 @@
  * pertence. Conexão por parceiro tem o seu próprio espelho e responde `false`.
  *
  * Uma tentativa por conta a cada `INTERVALO_MS`, por processo. Um lote de 50
- * inscrições no mesmo D3 vencido gera UMA ida à plataforma, e não 50. Falha (rede,
- * token vencido) responde `false`: o passo segue recusado com o motivo, como antes.
+ * inscrições no mesmo D3 vencido gera UMA ida à plataforma, e não 50: os turnos que
+ * chegam durante ou depois dela, dentro do intervalo, ESPERAM a mesma promessa e
+ * recebem o mesmo desfecho, então também releem o espelho renovado. Responder
+ * `false` a eles faria o D3 dos turnos simultâneos ser pulado. Falha (rede, token
+ * vencido) responde `false`: o passo segue recusado com o motivo, como antes.
  * Nunca lança, nunca registra o token.
  */
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -29,35 +32,16 @@ export type RenovarEspelhoDosModelos = (alvo: {
 
 export const INTERVALO_MS = 10 * 60_000;
 
-const ultimaTentativa = new Map<string, number>();
+const ultimaTentativa = new Map<string, { em: number; desfecho: Promise<boolean> }>();
 
 /** Para os testes: esquece as tentativas já feitas. */
 export function esquecerTentativas(): void {
   ultimaTentativa.clear();
 }
 
-export const renovarEspelhoDosModelos: RenovarEspelhoDosModelos = async ({ organizationId, channelSessionId }) => {
+async function sincronizar(organizationId: string, wabaId: string, phoneNumberId: string): Promise<boolean> {
   try {
-    const admin = createAdminClient();
-    const { data: sessao } = await admin
-      .from("channel_sessions")
-      .select("meta_waba_id, meta_phone_number_id")
-      .eq("organization_id", organizationId)
-      .eq("id", channelSessionId)
-      .eq("provider", CHANNEL_PROVIDER_META)
-      .maybeSingle();
-    const wabaId = sessao?.meta_waba_id ?? null;
-    if (!wabaId) return false;
-
-    const chave = `${organizationId}:${wabaId}`;
-    const agora = Date.now();
-    if ((ultimaTentativa.get(chave) ?? -Infinity) + INTERVALO_MS > agora) return false;
-    ultimaTentativa.set(chave, agora);
-
-    const creds = await resolveMetaCreds(admin, {
-      organizationId,
-      phoneNumberId: sessao?.meta_phone_number_id ?? "",
-    });
+    const creds = await resolveMetaCreds(createAdminClient(), { organizationId, phoneNumberId });
     if (!creds) return false;
     await syncTemplates({ organizationId, wabaId, token: creds.token, graphVersion: creds.graphVersion });
     return true;
@@ -69,4 +53,31 @@ export const renovarEspelhoDosModelos: RenovarEspelhoDosModelos = async ({ organ
     );
     return false;
   }
+}
+
+export const renovarEspelhoDosModelos: RenovarEspelhoDosModelos = async ({ organizationId, channelSessionId }) => {
+  let wabaId: string | null;
+  let phoneNumberId: string;
+  try {
+    const { data: sessao } = await createAdminClient()
+      .from("channel_sessions")
+      .select("meta_waba_id, meta_phone_number_id")
+      .eq("organization_id", organizationId)
+      .eq("id", channelSessionId)
+      .eq("provider", CHANNEL_PROVIDER_META)
+      .maybeSingle();
+    wabaId = sessao?.meta_waba_id ?? null;
+    phoneNumberId = sessao?.meta_phone_number_id ?? "";
+  } catch {
+    return false;
+  }
+  if (!wabaId) return false;
+
+  const chave = `${organizationId}:${wabaId}`;
+  const agora = Date.now();
+  const anterior = ultimaTentativa.get(chave);
+  if (anterior !== undefined && anterior.em + INTERVALO_MS > agora) return anterior.desfecho;
+  const desfecho = sincronizar(organizationId, wabaId, phoneNumberId);
+  ultimaTentativa.set(chave, { em: agora, desfecho });
+  return desfecho;
 };

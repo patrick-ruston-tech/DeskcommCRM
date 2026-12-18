@@ -161,8 +161,8 @@ export function midiaDoCabecalhoDoModelo(components: unknown, agora: Date): Midi
     if (venceEm <= limite) {
       return {
         motivo:
-          `o link da mídia do cabeçalho venceu em ${dia(venceEm)} e a sincronização com a plataforma não trouxe ` +
-          'um link novo; use "Sincronizar com a Meta" nos modelos do canal',
+          `o link da mídia do cabeçalho venceu em ${dia(venceEm)}; ` +
+          'sincronize os modelos do canal ("Sincronizar com a Meta") para o espelho trazer um link novo',
         renovavel: true,
       };
     }

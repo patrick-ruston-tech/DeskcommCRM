@@ -52,12 +52,27 @@ describe("renovarEspelhoDosModelos", () => {
 
   it("lote no mesmo D3 vencido: UMA ida à plataforma por conta dentro do intervalo", async () => {
     await renovarEspelhoDosModelos(ALVO);
-    expect(await renovarEspelhoDosModelos(ALVO)).toBe(false);
+    expect(await renovarEspelhoDosModelos(ALVO)).toBe(true);
     expect(syncTemplates).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date(Date.now() + INTERVALO_MS + 1));
     expect(await renovarEspelhoDosModelos(ALVO)).toBe(true);
     expect(syncTemplates).toHaveBeenCalledTimes(2);
+  });
+
+  it("turnos SIMULTÂNEOS no mesmo D3 vencido: uma ida à plataforma e todos recebem true (relêem o espelho)", async () => {
+    const respostas = await Promise.all([1, 2, 3].map(() => renovarEspelhoDosModelos(ALVO)));
+    expect(respostas).toEqual([true, true, true]);
+    expect(syncTemplates).toHaveBeenCalledTimes(1);
+  });
+
+  it("dentro do intervalo depois de uma FALHA: false de novo, sem martelar a plataforma", async () => {
+    syncTemplates.mockRejectedValueOnce(new Error("Graph 500"));
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await renovarEspelhoDosModelos(ALVO)).toBe(false);
+    expect(await renovarEspelhoDosModelos(ALVO)).toBe(false);
+    expect(syncTemplates).toHaveBeenCalledTimes(1);
+    aviso.mockRestore();
   });
 
   it("conexão sem conta oficial (parceiro, ou sem WABA): false, sem ir à plataforma", async () => {
