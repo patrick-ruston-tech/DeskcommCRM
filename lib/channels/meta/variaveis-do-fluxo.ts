@@ -22,8 +22,19 @@
  * Variável sem origem configurada, ou cuja origem está vazia neste contato, NÃO
  * vira parâmetro em branco: o passo é recusado com o motivo, como já era com
  * qualquer variável. Mandar `Olá !` ou o marcador cru ao cliente é pior do que
- * não mandar. Variável que não é texto (imagem do cabeçalho, sufixo de link de
- * botão) também é recusada: contato e negócio não têm de onde tirar uma imagem.
+ * não mandar. Sufixo de link de botão também é recusado: contato e negócio não
+ * têm de onde tirá-lo.
+ *
+ * ─── O cabeçalho de mídia (imagem, vídeo, documento) ────────────────────────
+ *
+ * Contato e negócio não têm imagem, mas o MODELO tem: a plataforma só aprova
+ * cabeçalho de mídia com um exemplo, e o espelho do canal guarda o link dele em
+ * `example.header_handle`. É esse arquivo que o fluxo manda
+ * (`midiaDoCabecalhoDoModelo`): a régua usa o D3 com foto já aprovado, sem um
+ * campo novo no passo. O link vem da CDN da plataforma e é assinado, com prazo
+ * no parâmetro `oe`. Link vencido ou ausente RECUSA o passo com o motivo, nunca
+ * sai pela metade. Ver o modelo na tela do canal ressincroniza o espelho e
+ * renova o link.
  *
  * Puro e sem I/O: o editor, o motor e o worker importam daqui.
  */
@@ -76,6 +87,59 @@ export interface DadosParaVariaveis {
   nomeDoContato: string | null;
   /** `custom_fields` do negócio mais recente do contato. */
   camposDoNegocio: Record<string, unknown>;
+}
+
+/** O cabeçalho de MÍDIA do modelo (imagem, vídeo, documento): o fluxo manda a do próprio modelo. */
+export function slotDeMidiaDoCabecalho(slot: ParamSlot): boolean {
+  return (
+    slot.address.kind === "header" &&
+    (slot.expects === "image" || slot.expects === "video" || slot.expects === "document")
+  );
+}
+
+/** Folga antes do vencimento: o envio sai na fila, minutos depois de resolvido. */
+const FOLGA_DO_LINK_MS = 15 * 60_000;
+
+export type MidiaDoCabecalho = { link: string } | { motivo: string };
+
+/**
+ * A mídia de exemplo do cabeçalho do modelo, pronta para ir como `link`.
+ * `null` = o modelo não tem cabeçalho de mídia. Lê só o `components` do espelho;
+ * não busca nada na rede.
+ */
+export function midiaDoCabecalhoDoModelo(components: unknown, agora: Date): MidiaDoCabecalho | null {
+  if (!Array.isArray(components)) return null;
+  const cabecalho = components.find(
+    (c): c is { format?: unknown; example?: { header_handle?: unknown } } =>
+      typeof c === "object" &&
+      c !== null &&
+      String((c as { type?: unknown }).type ?? "").toUpperCase() === "HEADER" &&
+      ["IMAGE", "VIDEO", "DOCUMENT"].includes(String((c as { format?: unknown }).format ?? "").toUpperCase()),
+  );
+  if (cabecalho === undefined) return null;
+  const handles = cabecalho.example?.header_handle;
+  const bruto = Array.isArray(handles) && typeof handles[0] === "string" ? handles[0].trim() : "";
+  let url: URL;
+  try {
+    url = new URL(bruto);
+  } catch {
+    return { motivo: "o cabeçalho é mídia e o modelo não guarda o link da mídia de exemplo" };
+  }
+  if (url.protocol !== "https:") {
+    return { motivo: "o cabeçalho é mídia e o link de exemplo do modelo não é https" };
+  }
+  const oe = url.searchParams.get("oe");
+  if (oe !== null && /^[0-9a-f]+$/i.test(oe)) {
+    const venceEm = parseInt(oe, 16) * 1000;
+    if (venceEm - FOLGA_DO_LINK_MS <= agora.getTime()) {
+      return {
+        motivo:
+          `o link da mídia do cabeçalho venceu em ${new Date(venceEm).toISOString().slice(0, 10)}; ` +
+          "abra os modelos do canal para o espelho renovar o link",
+      };
+    }
+  }
+  return { link: url.toString() };
 }
 
 /** Variável que um fluxo consegue preencher: texto, no corpo ou no cabeçalho. */
@@ -161,11 +225,21 @@ export function resolverVariaveisDoModelo(
   contrato: TemplateContract,
   variaveis: VariaveisDoModelo | undefined,
   dados: DadosParaVariaveis,
+  /** A mídia do próprio modelo (`midiaDoCabecalhoDoModelo`), para o cabeçalho de mídia. */
+  midiaDoCabecalho: MidiaDoCabecalho | null = null,
 ): ResolucaoDasVariaveis {
   const values: Record<string, string> = {};
   const problemas: string[] = [];
   for (const slot of contrato.slots) {
     const rotulo = rotuloDaVariavel(slot);
+    if (slotDeMidiaDoCabecalho(slot)) {
+      if (midiaDoCabecalho !== null && "link" in midiaDoCabecalho) {
+        values[slotKey(slot.address, slot.key)] = midiaDoCabecalho.link;
+      } else {
+        problemas.push(midiaDoCabecalho?.motivo ?? "o cabeçalho é mídia e o modelo não tem mídia de exemplo");
+      }
+      continue;
+    }
     if (!variavelPreenchivelPeloFluxo(slot)) {
       problemas.push(`${rotulo} não é texto, e o fluxo só preenche texto`);
       continue;

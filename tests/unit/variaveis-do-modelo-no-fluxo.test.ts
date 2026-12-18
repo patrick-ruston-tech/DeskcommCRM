@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { TemplateContract } from "@/lib/channels/meta/template-contract";
 import {
+  midiaDoCabecalhoDoModelo,
   resolverVariaveisDoModelo,
   type DadosParaVariaveis,
 } from "@/lib/channels/meta/variaveis-do-fluxo";
@@ -83,24 +84,32 @@ describe("1. resolução das variáveis", () => {
     ]);
   });
 
-  it("variável que não é texto (imagem do cabeçalho) recusa: contato e negócio não têm imagem", () => {
+  const imagem = {
+    address: { kind: "header" as const },
+    key: "1",
+    expects: "image" as const,
+    contextBefore: "",
+    contextAfter: "",
+  };
+
+  it("cabeçalho de imagem sem a mídia do modelo recusa: contato e negócio não têm imagem", () => {
+    const r = resolverVariaveisDoModelo(contrato([imagem]), { "header:1": { kind: "contact_name" } }, DADOS);
+    expect(r).toEqual({ ok: false, problemas: ["o cabeçalho é mídia e o modelo não tem mídia de exemplo"] });
+  });
+
+  it("cabeçalho de imagem com a mídia do modelo: sai o link, junto das variáveis do corpo", () => {
     const r = resolverVariaveisDoModelo(
-      contrato([
-        {
-          address: { kind: "header" },
-          key: "1",
-          expects: "image",
-          contextBefore: "",
-          contextAfter: "",
-        },
-      ]),
-      { "header:1": { kind: "contact_name" } },
+      contrato([imagem, corpo("1")]),
+      { "1": { kind: "lead_custom", key: "produto_nome" } },
       DADOS,
+      { link: "https://cdn.exemplo/foto.jpg" },
     );
-    expect(r).toEqual({
-      ok: false,
-      problemas: ["{{1}} do cabeçalho não é texto, e o fluxo só preenche texto"],
-    });
+    expect(r).toEqual({ ok: true, values: { "header:1": "https://cdn.exemplo/foto.jpg", "1": "Cafeteira Elétrica" } });
+  });
+
+  it("mídia do modelo indisponível: o motivo dela é o problema", () => {
+    const r = resolverVariaveisDoModelo(contrato([imagem]), undefined, DADOS, { motivo: "o link venceu" });
+    expect(r).toEqual({ ok: false, problemas: ["o link venceu"] });
   });
 
   it("nome que é só telefone não vira saudação", () => {
@@ -219,5 +228,42 @@ describe("3. o motor leva o mapa do nó até o pedido de envio", () => {
     const pedido = enqueueJob.mock.calls[0]![0] as { payload: Record<string, unknown> };
     expect(pedido.payload.template_id).toBe("22222222-2222-4222-8222-222222222222");
     expect(pedido.payload.template_values).toEqual(MAPA);
+  });
+});
+
+describe("4. a mídia de exemplo do cabeçalho do modelo", () => {
+  const AGORA = new Date("2026-12-18T20:00:00Z");
+  const oe = (d: Date) => Math.floor(d.getTime() / 1000).toString(16);
+  const comImagem = (handle: unknown) => [
+    { type: "HEADER", format: "IMAGE", example: { header_handle: handle } },
+    { type: "BODY", text: "Separei imagens do {{1}}." },
+  ];
+
+  it("⭐ link https dentro do prazo: é ele que vai", () => {
+    const link = `https://scontent.whatsapp.net/v/foto.jpg?oh=x&oe=${oe(new Date("2027-01-17T16:05:56Z"))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([link]), AGORA)).toEqual({ link });
+  });
+
+  it("link vencido (ou a 15 min de vencer) recusa com a data", () => {
+    const quase = `https://scontent.whatsapp.net/v/foto.jpg?oe=${oe(new Date(AGORA.getTime() + 5 * 60_000))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([quase]), AGORA)).toMatchObject({ motivo: expect.stringContaining("venceu") });
+  });
+
+  it("sem `oe` vale como está (link que não expira)", () => {
+    expect(midiaDoCabecalhoDoModelo(comImagem(["https://cdn.exemplo/foto.jpg"]), AGORA)).toEqual({
+      link: "https://cdn.exemplo/foto.jpg",
+    });
+  });
+
+  it("handle da Meta (não é link) ou http recusa", () => {
+    expect(midiaDoCabecalhoDoModelo(comImagem(["4::aW1hZ2U="]), AGORA)).toMatchObject({ motivo: expect.any(String) });
+    expect(midiaDoCabecalhoDoModelo(comImagem(["http://cdn.exemplo/foto.jpg"]), AGORA)).toMatchObject({
+      motivo: expect.stringContaining("https"),
+    });
+  });
+
+  it("modelo sem cabeçalho de mídia: null", () => {
+    expect(midiaDoCabecalhoDoModelo([{ type: "BODY", text: "Olá" }], AGORA)).toBeNull();
+    expect(midiaDoCabecalhoDoModelo([{ type: "HEADER", format: "TEXT", text: "Oi" }], AGORA)).toBeNull();
   });
 });

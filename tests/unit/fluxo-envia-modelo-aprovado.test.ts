@@ -110,7 +110,9 @@ interface Cenario {
     /** #4835 — `meta_templates.category`; ausente = coluna nula */
     categoria?: string;
     /** #4835 — HEADER do modelo: TEXT entra no texto; LOCATION, não */
-    cabecalho?: "TEXT" | "LOCATION";
+    cabecalho?: "TEXT" | "LOCATION" | "IMAGE";
+    /** O `example.header_handle` do cabeçalho IMAGE (o link que o espelho guarda). */
+    midia?: string;
     /** #4835 — texto do FOOTER, se houver */
     rodape?: string;
   };
@@ -135,6 +137,9 @@ function fakePool(c: Cenario) {
       const componentes: Array<Record<string, unknown>> = [];
       if (c.modelo.cabecalho === "TEXT") componentes.push({ type: "HEADER", format: "TEXT", text: CABECALHO });
       if (c.modelo.cabecalho === "LOCATION") componentes.push({ type: "HEADER", format: "LOCATION" });
+      if (c.modelo.cabecalho === "IMAGE") {
+        componentes.push({ type: "HEADER", format: "IMAGE", ...(c.modelo.midia ? { example: { header_handle: [c.modelo.midia] } } : {}) });
+      }
       componentes.push({ type: "BODY", text: c.modelo.texto ?? CORPO });
       if (c.modelo.rodape !== undefined) componentes.push({ type: "FOOTER", text: c.modelo.rodape });
       // #4835 — modelo com botão: o corpo sozinho perderia o que o cliente toca.
@@ -279,6 +284,75 @@ describe("passo `template` apontado para um modelo aprovado do canal", () => {
     expect(runBeforeSend).toHaveBeenCalledTimes(1);
     expect(runBeforeSend.mock.calls[0]![0].isTemplate).toBeUndefined();
     expect(send.mock.calls[0]![0].template).toBeUndefined();
+  });
+});
+
+/**
+ * O D3 da régua tem FOTO no cabeçalho, e o passo recusava: "não é texto". A foto
+ * que vai é a do próprio modelo aprovado (o link de exemplo que o espelho da
+ * conexão guarda), com o prazo do link conferido antes de sair.
+ *
+ * Sabotagem prevista: tirar o 4º argumento de `resolverVariaveisDoModelo` em
+ * `resolveModeloAprovado` deixa vermelho o primeiro caso (o passo volta a ser pulado).
+ */
+describe("passo `template` com cabeçalho de IMAGEM", () => {
+  const oeDaqui = (deslocamentoMs: number) => Math.floor((Date.now() + deslocamentoMs) / 1000).toString(16);
+  const FOTO = (oe: string) => `https://scontent.whatsapp.net/v/t61/foto.jpg?ccb=1-7&oh=abc&oe=${oe}`;
+
+  it("⭐ sai como modelo, com a imagem do próprio modelo no cabeçalho", async () => {
+    const { d, send, completeFollowupTurn } = deps();
+    const link = FOTO(oeDaqui(10 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: link }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].template).toEqual({
+      name: "lembrete_cafeteira",
+      language: "es",
+      values: { "header:1": link },
+    });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+  });
+
+  it("janela aberta, marketing com IMAGEM: continua modelo, porque o texto não leva a foto", async () => {
+    const { d, send } = deps();
+    const link = FOTO(oeDaqui(10 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: link }, ultimoInboundHa: 2, primeiroContato: true }),
+      { workerId: "w1" },
+    );
+
+    expect(send.mock.calls[0]![0].template).toMatchObject({ values: { "header:1": link } });
+  });
+
+  it("link da foto vencido: pulado com o motivo, sem chamar o canal", async () => {
+    const { d, completeFollowupTurn } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(-60_000)) }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    const r = resultado(completeFollowupTurn);
+    expect(r.kind).toBe("skipped");
+    expect(r.reason).toContain("venceu");
+  });
+
+  it("modelo sem a mídia de exemplo no espelho: pulado com o motivo", async () => {
+    const { d, completeFollowupTurn } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE" }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    expect(resultado(completeFollowupTurn).reason).toContain("mídia de exemplo");
   });
 });
 
@@ -736,9 +810,9 @@ describe("janela de 24 h já aberta: o modelo pago não é cobrado (#4835)", () 
     expect(resultado(completeFollowupTurn).kind).toBe("sent");
   });
 
-  // Cabeçalho de imagem, vídeo ou documento nem chega aqui: é variável que o
-  // passo não tem de onde tirar, e o modelo é recusado antes. A localização não
-  // tem variável, passa por esse filtro, e é ela que este caso prende.
+  // Cabeçalho de imagem tem caso próprio ("passo `template` com cabeçalho de
+  // IMAGEM"). A localização não tem variável nem mídia de exemplo, e é ela que
+  // este caso prende.
   it("janela aberta, marketing com LOCALIZAÇÃO no cabeçalho: continua modelo — o texto não leva o mapa", () =>
     continuaModelo({ status: "APPROVED", categoria: "MARKETING", cabecalho: "LOCATION" }));
 
