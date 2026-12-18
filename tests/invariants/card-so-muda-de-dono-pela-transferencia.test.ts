@@ -316,6 +316,8 @@ describe("#4371 — o card só troca de dono pela transferência", () => {
         "DELETE:support_write_delete",
         "INSERT:crm_leads_insert",
         "INSERT:support_write_insert",
+        // Migration 8010: leitura do vínculo só agenda, presa aos funis do escopo.
+        "SELECT:crm_leads_escopo_select",
         "SELECT:crm_leads_select",
         "UPDATE:crm_leads_update",
         "UPDATE:support_write_update",
