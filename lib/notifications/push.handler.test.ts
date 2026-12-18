@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DestinatariosDaMensagem } from "./destinatarios-da-mensagem";
 import type { PushPayload } from "./push_payload";
 
 // `state.vapidPronto` é mutável de propósito: os testes de grupo abaixo
@@ -27,7 +28,7 @@ const enviarPushAQuemVeAConversaMock = vi.fn(
 const carregarDestinatariosMock = vi.fn(
   async (
     ..._args: unknown[]
-  ): Promise<{ tipo: "todos" } | { tipo: "restrito"; userIds: string[] } | { tipo: "ninguem" } | null> => ({
+  ): Promise<DestinatariosDaMensagem | null> => ({
     tipo: "todos",
   }),
 );
