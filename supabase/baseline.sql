@@ -76149,12 +76149,13 @@ $$;
 
 revoke execute on function public.fn_fonte_do_kommo_so_pelo_servidor() from public, anon;
 
--- ---- vínculo só agenda (migration 8010) ----
--- Espelho da 8010 (série do fork; o porquê está no cabeçalho dela). Fica ACIMA da
--- VARREDURA anon porque cria e troca FUNÇÕES; as tabelas, a view e as policies de
--- storage que ela toca já existem neste ponto. Redefine fn_user_org_ids (18973),
+-- ---- vínculo só agenda: coluna, funções e storage (migration 8010) ----
+-- Espelho da 8010 (série do fork; o porquê está no cabeçalho dela), metade que cria
+-- e troca FUNÇÕES: fica ACIMA da VARREDURA anon. Redefine fn_user_org_ids (18973),
 -- fn_user_role_in_org (59343), fn_member_role_in_org (5228) e as duas RPCs de
--- ocupação do Google (25592/25625): esta é a última definição delas no arquivo.
+-- ocupação do Google (25592/25625) — esta é a última definição delas no arquivo.
+-- As policies de leitura do escopo estão no bloco da 8010 do fim do arquivo,
+-- porque `calendar_appointment_responsibles` só nasce depois daqui.
 -- ─── 1. A coluna ───────────────────────────────────────────────────────────
 alter table public.user_organizations
   add column if not exists escopo jsonb;
@@ -76323,165 +76324,6 @@ alter policy tenant_write_ai_policy on storage.objects with check (
   WHERE ((uo.user_id = auth.uid()) AND (uo.revoked_at IS NULL) AND (uo.escopo IS NULL) AND (uo.organization_id = (split_part(objects.name, '/'::text, 1))::uuid))))
 );
 
--- ─── 5. O que o vínculo restrito LÊ ────────────────────────────────────────
--- Compromissos: dono, responsável ou convidado da equipe.
-drop policy if exists calendar_appointments_escopo_select on public.calendar_appointments;
-create policy calendar_appointments_escopo_select on public.calendar_appointments
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and (
-      owner_user_id = (select auth.uid())
-      or (select auth.uid()) = any(team_guest_user_ids)
-      or exists (
-        select 1 from public.calendar_appointment_responsibles r
-         where r.organization_id = calendar_appointments.organization_id
-           and r.appointment_id = calendar_appointments.id
-           and r.user_id = (select auth.uid())
-      )
-    )
-  );
-
-drop policy if exists calendar_appointment_responsibles_escopo_select on public.calendar_appointment_responsibles;
-create policy calendar_appointment_responsibles_escopo_select on public.calendar_appointment_responsibles
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and user_id = (select auth.uid())
-  );
-
-drop policy if exists calendar_connections_escopo_select on public.calendar_connections;
-create policy calendar_connections_escopo_select on public.calendar_connections
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and user_id = (select auth.uid())
-  );
-
-drop policy if exists calendar_connection_calendars_escopo_select on public.calendar_connection_calendars;
-create policy calendar_connection_calendars_escopo_select on public.calendar_connection_calendars
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and exists (
-      select 1 from public.calendar_connections c
-       where c.organization_id = calendar_connection_calendars.organization_id
-         and c.id = calendar_connection_calendars.connection_id
-         and c.user_id = (select auth.uid())
-    )
-  );
-
-drop policy if exists calendar_external_events_escopo_select on public.calendar_external_events;
-create policy calendar_external_events_escopo_select on public.calendar_external_events
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and exists (
-      select 1 from public.calendar_connections c
-       where c.organization_id = calendar_external_events.organization_id
-         and c.id = calendar_external_events.connection_id
-         and c.user_id = (select auth.uid())
-    )
-  );
-
-do $$
-begin
-  if to_regclass('public.calendar_selected_external_events') is not null
-     and (select relkind from pg_class where oid = 'public.calendar_selected_external_events'::regclass) in ('r','p') then
-    execute 'drop policy if exists calendar_selected_external_events_escopo_select on public.calendar_selected_external_events';
-    execute $p$
-      create policy calendar_selected_external_events_escopo_select on public.calendar_selected_external_events
-        for select to authenticated
-        using (
-          organization_id in (select public.fn_orgs_do_escopo())
-          and exists (
-            select 1 from public.calendar_connections c
-             where c.organization_id = calendar_selected_external_events.organization_id
-               and c.id = calendar_selected_external_events.connection_id
-               and c.user_id = (select auth.uid())
-          )
-        )
-    $p$;
-  end if;
-end $$;
-
-drop policy if exists calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions;
-create policy calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and user_id = (select auth.uid())
-  );
-
-drop policy if exists attendant_availability_escopo_select on public.attendant_availability;
-create policy attendant_availability_escopo_select on public.attendant_availability
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and user_id = (select auth.uid())
-  );
-
-drop policy if exists calendar_event_types_escopo_select on public.calendar_event_types;
-create policy calendar_event_types_escopo_select on public.calendar_event_types
-  for select to authenticated
-  using (organization_id in (select public.fn_orgs_do_escopo()));
-
--- Funis listados: funil, etapas e negócios.
-drop policy if exists crm_pipelines_escopo_select on public.crm_pipelines;
-create policy crm_pipelines_escopo_select on public.crm_pipelines
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and id in (select public.fn_funis_do_escopo())
-  );
-
-drop policy if exists crm_stages_escopo_select on public.crm_stages;
-create policy crm_stages_escopo_select on public.crm_stages
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and pipeline_id in (select public.fn_funis_do_escopo())
-  );
-
-drop policy if exists crm_leads_escopo_select on public.crm_leads;
-create policy crm_leads_escopo_select on public.crm_leads
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and pipeline_id in (select public.fn_funis_do_escopo())
-  );
-
--- Contatos: só os dos próprios compromissos e os dos negócios dos funis listados.
-drop policy if exists contacts_escopo_select on public.contacts;
-create policy contacts_escopo_select on public.contacts
-  for select to authenticated
-  using (
-    organization_id in (select public.fn_orgs_do_escopo())
-    and (
-      exists (
-        select 1 from public.calendar_appointments a
-         where a.organization_id = contacts.organization_id
-           and a.contact_id = contacts.id
-           and (
-             a.owner_user_id = (select auth.uid())
-             or (select auth.uid()) = any(a.team_guest_user_ids)
-             or exists (
-               select 1 from public.calendar_appointment_responsibles r
-                where r.organization_id = a.organization_id
-                  and r.appointment_id = a.id
-                  and r.user_id = (select auth.uid())
-             )
-           )
-      )
-      or exists (
-        select 1 from public.crm_leads l
-         where l.organization_id = contacts.organization_id
-           and l.contact_id = contacts.id
-           and l.pipeline_id in (select public.fn_funis_do_escopo())
-      )
-    )
-  );
-
 -- ─── 6. Ocupação do Google na própria agenda ───────────────────────────────
 -- As duas RPCs liberavam só por `fn_user_org_ids()`; o vínculo restrito vê a
 -- ocupação e o estado da conexão SÓ de si mesmo.
@@ -76524,13 +76366,6 @@ as $function$
      and c.organization_id = p_org
      and c.user_id = p_owner;
 $function$;
-
--- ─── 7. A linha da própria empresa ─────────────────────────────────────────
--- O shell carrega nome, idioma, fuso e status da empresa pelo embed do vínculo.
-drop policy if exists organizations_escopo_select on public.organizations;
-create policy organizations_escopo_select on public.organizations
-  for select to authenticated
-  using (id in (select public.fn_orgs_do_escopo()));
 
 -- ---- lembrete ao dono e link da reunião (migration 9326) ----
 -- Espelho idempotente da 9326 (ver o cabeçalho dela).
@@ -98733,6 +98568,175 @@ create index if not exists idx_channel_sessions_probe_fila
 
 comment on column public.channel_sessions.health_probe_at is
   'A vez da sessão na fila da varredura de saúde: carimbada a cada TENTATIVA de sonda (inclusive a que lança ou não responde). NULL = nunca sondada, a cabeça da fila. NÃO é "última verificação bem-sucedida" — essa é last_health_check_at.';
+
+-- ---- vínculo só agenda: as policies de leitura do escopo (migration 8010) ----
+-- Segunda metade do espelho da 8010 (a primeira, com as funções, fica acima da
+-- VARREDURA anon). Não cria função, então pode ficar depois dela.
+-- ─── 5. O que o vínculo restrito LÊ ────────────────────────────────────────
+-- Compromissos: dono, responsável ou convidado da equipe.
+drop policy if exists calendar_appointments_escopo_select on public.calendar_appointments;
+create policy calendar_appointments_escopo_select on public.calendar_appointments
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and (
+      owner_user_id = (select auth.uid())
+      or (select auth.uid()) = any(team_guest_user_ids)
+      or exists (
+        select 1 from public.calendar_appointment_responsibles r
+         where r.organization_id = calendar_appointments.organization_id
+           and r.appointment_id = calendar_appointments.id
+           and r.user_id = (select auth.uid())
+      )
+    )
+  );
+
+drop policy if exists calendar_appointment_responsibles_escopo_select on public.calendar_appointment_responsibles;
+create policy calendar_appointment_responsibles_escopo_select on public.calendar_appointment_responsibles
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and user_id = (select auth.uid())
+  );
+
+drop policy if exists calendar_connections_escopo_select on public.calendar_connections;
+create policy calendar_connections_escopo_select on public.calendar_connections
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and user_id = (select auth.uid())
+  );
+
+drop policy if exists calendar_connection_calendars_escopo_select on public.calendar_connection_calendars;
+create policy calendar_connection_calendars_escopo_select on public.calendar_connection_calendars
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and exists (
+      select 1 from public.calendar_connections c
+       where c.organization_id = calendar_connection_calendars.organization_id
+         and c.id = calendar_connection_calendars.connection_id
+         and c.user_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists calendar_external_events_escopo_select on public.calendar_external_events;
+create policy calendar_external_events_escopo_select on public.calendar_external_events
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and exists (
+      select 1 from public.calendar_connections c
+       where c.organization_id = calendar_external_events.organization_id
+         and c.id = calendar_external_events.connection_id
+         and c.user_id = (select auth.uid())
+    )
+  );
+
+do $$
+begin
+  if to_regclass('public.calendar_selected_external_events') is not null
+     and (select relkind from pg_class where oid = 'public.calendar_selected_external_events'::regclass) in ('r','p') then
+    execute 'drop policy if exists calendar_selected_external_events_escopo_select on public.calendar_selected_external_events';
+    execute $p$
+      create policy calendar_selected_external_events_escopo_select on public.calendar_selected_external_events
+        for select to authenticated
+        using (
+          organization_id in (select public.fn_orgs_do_escopo())
+          and exists (
+            select 1 from public.calendar_connections c
+             where c.organization_id = calendar_selected_external_events.organization_id
+               and c.id = calendar_selected_external_events.connection_id
+               and c.user_id = (select auth.uid())
+          )
+        )
+    $p$;
+  end if;
+end $$;
+
+drop policy if exists calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions;
+create policy calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and user_id = (select auth.uid())
+  );
+
+drop policy if exists attendant_availability_escopo_select on public.attendant_availability;
+create policy attendant_availability_escopo_select on public.attendant_availability
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and user_id = (select auth.uid())
+  );
+
+drop policy if exists calendar_event_types_escopo_select on public.calendar_event_types;
+create policy calendar_event_types_escopo_select on public.calendar_event_types
+  for select to authenticated
+  using (organization_id in (select public.fn_orgs_do_escopo()));
+
+-- Funis listados: funil, etapas e negócios.
+drop policy if exists crm_pipelines_escopo_select on public.crm_pipelines;
+create policy crm_pipelines_escopo_select on public.crm_pipelines
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and id in (select public.fn_funis_do_escopo())
+  );
+
+drop policy if exists crm_stages_escopo_select on public.crm_stages;
+create policy crm_stages_escopo_select on public.crm_stages
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and pipeline_id in (select public.fn_funis_do_escopo())
+  );
+
+drop policy if exists crm_leads_escopo_select on public.crm_leads;
+create policy crm_leads_escopo_select on public.crm_leads
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and pipeline_id in (select public.fn_funis_do_escopo())
+  );
+
+-- Contatos: só os dos próprios compromissos e os dos negócios dos funis listados.
+drop policy if exists contacts_escopo_select on public.contacts;
+create policy contacts_escopo_select on public.contacts
+  for select to authenticated
+  using (
+    organization_id in (select public.fn_orgs_do_escopo())
+    and (
+      exists (
+        select 1 from public.calendar_appointments a
+         where a.organization_id = contacts.organization_id
+           and a.contact_id = contacts.id
+           and (
+             a.owner_user_id = (select auth.uid())
+             or (select auth.uid()) = any(a.team_guest_user_ids)
+             or exists (
+               select 1 from public.calendar_appointment_responsibles r
+                where r.organization_id = a.organization_id
+                  and r.appointment_id = a.id
+                  and r.user_id = (select auth.uid())
+             )
+           )
+      )
+      or exists (
+        select 1 from public.crm_leads l
+         where l.organization_id = contacts.organization_id
+           and l.contact_id = contacts.id
+           and l.pipeline_id in (select public.fn_funis_do_escopo())
+      )
+    )
+  );
+
+-- ─── 7. A linha da própria empresa ─────────────────────────────────────────
+-- O shell carrega nome, idioma, fuso e status da empresa pelo embed do vínculo.
+drop policy if exists organizations_escopo_select on public.organizations;
+create policy organizations_escopo_select on public.organizations
+  for select to authenticated
+  using (id in (select public.fn_orgs_do_escopo()));
 
 -- ---- posse dos objetos de public converge de novo, no fim do arquivo (migration 9651) ----
 --
