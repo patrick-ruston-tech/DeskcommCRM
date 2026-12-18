@@ -100,9 +100,10 @@ vi.mock("@/lib/supabase/admin", () => ({
         select: () => busca,
         is: () => busca,
         or: () => busca,
-        // A fatia da exceção (ligações do 3C) vem vazia: as linhas do arquivo
-        // aqui são todas da fatia geral.
+        // A fatia da exceção (eventos do 3C, por `like`/`eq`) vem vazia: as
+        // linhas do arquivo aqui são todas da fatia geral.
         eq: () => fatiaVazia,
+        like: () => fatiaVazia,
         lt: () => busca,
         // `lte`: desde o #2324 o esvaziamento corta por DATA (o `received_at` da
         // última linha do lote), não por lista de ids na URL.
