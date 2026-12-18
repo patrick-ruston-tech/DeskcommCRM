@@ -154,6 +154,8 @@ export type AuthDual =
        * no ator ela mesma (`close`, `reactivate-bot` — regra do #3436).
        */
       papelDaSessao?: Role;
+      /** Migration 8010: sessão de vínculo só agenda (aceita pelo `requireRole`). */
+      vinculoRestrito?: true;
     }
   | { ok: false; response: Response };
 
@@ -332,6 +334,7 @@ export async function resolveAuthDual(
     idioma: authz.user.idioma,
     via: "session",
     papelDaSessao: authz.org.role,
+    ...(authz.org.vinculo_restrito ? { vinculoRestrito: true as const } : {}),
   };
 }
 

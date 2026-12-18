@@ -27,7 +27,6 @@
 import { isServiceRoleConfigured } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { loadAuthUser } from "@/lib/auth/server";
 
 /**
  * Os `user_id` com membership ativo na organização.
@@ -38,13 +37,14 @@ import { loadAuthUser } from "@/lib/auth/server";
  */
 export async function donosDaAgenda(
   organizationId: string,
+  /**
+   * Migration 8010: o vínculo só agenda vê a agenda de UM dono — ele mesmo.
+   * Quem chama passa o próprio id quando a sessão é restrita; a lista de
+   * membros sai pelo client de serviço, então o corte é aqui.
+   */
+  apenasDe?: string,
 ): Promise<{ donos: string[]; erro: string | null }> {
-  // Migration 8010: o vínculo só agenda vê a agenda de UM dono — ele mesmo.
-  // A lista de membros sai pelo client de serviço, então o corte é aqui.
-  const quem = await loadAuthUser();
-  if (quem?.organizations.find((o) => o.organization_id === organizationId)?.escopo) {
-    return { donos: [quem.id], erro: null };
-  }
+  if (apenasDe) return { donos: [apenasDe], erro: null };
   const client = isServiceRoleConfigured() ? createAdminClient() : await createClient();
   const { data, error } = await client
     .from("user_organizations")

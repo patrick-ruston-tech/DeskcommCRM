@@ -254,11 +254,18 @@ async function sessaoRestrita(
   const agora = Date.now();
   const guardado = escopoEmCache.get(chave);
   if (guardado && guardado.ate > agora) return guardado.restrito;
-  const { data, error } = await supabase.rpc("fn_escopo_da_sessao", {
-    p_org: orgDoCookie && UUID.test(orgDoCookie) ? orgDoCookie : null,
-  });
+  let data: unknown;
+  let error: unknown;
+  try {
+    ({ data, error } = await supabase.rpc("fn_escopo_da_sessao", {
+      p_org: orgDoCookie && UUID.test(orgDoCookie) ? orgDoCookie : null,
+    }));
+  } catch (erro) {
+    error = erro;
+  }
   if (error) return guardado?.restrito ?? false;
-  const restrito = data !== null && data !== undefined;
+  // O escopo é um objeto jsonb; qualquer outra coisa é "sem restrição".
+  const restrito = !!data && typeof data === "object" && !Array.isArray(data);
   if (escopoEmCache.size > 5000) escopoEmCache.clear();
   escopoEmCache.set(chave, { restrito, ate: agora + ESCOPO_TTL_MS });
   return restrito;
