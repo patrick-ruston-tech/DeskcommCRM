@@ -13,10 +13,11 @@ vi.mock("@/lib/notifications/vapid", () => ({ vapidPronto: () => true }));
 const enviarPushDaOrgMock = vi.fn(
   async (_org: string, _payload: PushPayload, _quem?: { soUsuarios?: ReadonlyArray<string> }) => ({ sent: 1, gone: 0 }),
 );
+const enviarPushAoUsuarioMock = vi.fn(async (_org: string, _userId: string, _payload: PushPayload) => ({ sent: 1, gone: 0 }));
 vi.mock("./web_push", () => ({
   enviarPushDaOrg: (org: string, payload: PushPayload, quem?: { soUsuarios?: ReadonlyArray<string> }) =>
     enviarPushDaOrgMock(org, payload, quem),
-  enviarPushAoUsuario: vi.fn(),
+  enviarPushAoUsuario: (org: string, userId: string, payload: PushPayload) => enviarPushAoUsuarioMock(org, userId, payload),
   enviarPushAQuemVeAConversa: vi.fn(),
   enviarPushDaEtapaAQuemVeONegocio: vi.fn(),
 }));
@@ -24,10 +25,11 @@ vi.mock("./destinatarios-da-mensagem", () => ({ carregarDestinatariosDaMensagem:
 vi.mock("@/lib/branding/saida", () => ({ marcaDaSaida: async () => ({ nome: "Marca" }) }));
 
 const banco: {
-  lead: { title: string; owner_user_id: string | null; pipeline_id: string | null } | null;
+  lead: { title: string; owner_user_id: string | null; owner_agent_id?: string | null; pipeline_id: string | null } | null;
   vendedores: Array<{ user_id: string }>;
+  atribuicoes: Array<{ id: string }>;
   filtrosDosVendedores: Array<[string, unknown]>;
-} = { lead: null, vendedores: [], filtrosDosVendedores: [] };
+} = { lead: null, vendedores: [], atribuicoes: [], filtrosDosVendedores: [] };
 
 function consulta(tabela: string) {
   const q: Record<string, unknown> = {};
@@ -41,6 +43,7 @@ function consulta(tabela: string) {
       if (tabela === "user_organizations") banco.filtrosDosVendedores.push([c, v]);
       return q;
     },
+    limit: async () => ({ data: tabela === "event_log" ? banco.atribuicoes : [], error: null }),
     maybeSingle: async () => ({ data: tabela === "crm_leads" ? banco.lead : null, error: null }),
     then: (resolve: (r: unknown) => void) => resolve({ data: banco.vendedores, error: null }),
   });
@@ -68,6 +71,8 @@ function evento(metadata: Record<string, unknown> = { actor_type: "webhook_sourc
 describe("lead.created → push aos vendedores", () => {
   beforeEach(() => {
     enviarPushDaOrgMock.mockClear();
+    enviarPushAoUsuarioMock.mockClear();
+    banco.atribuicoes = [];
     banco.lead = { title: "Débora", owner_user_id: null, pipeline_id: "pipe-1" };
     banco.vendedores = [{ user_id: "u-ari" }];
     banco.filtrosDosVendedores = [];
@@ -99,10 +104,43 @@ describe("lead.created → push aos vendedores", () => {
     );
   });
 
-  it("lead com dono: pula (o lead.assigned já avisa o dono)", async () => {
+  it("lead que nasce com dono (sem lead.assigned): avisa o dono com a tag do assigned", async () => {
     banco.lead = { title: "Débora", owner_user_id: "u-ari", pipeline_id: null };
     const r = await webPushInboundHandler.handle(evento());
+    expect(r).toMatchObject({ status: "ok", detail: "sent:1" });
+    expect(enviarPushAoUsuarioMock).toHaveBeenCalledWith(
+      "org-1",
+      "u-ari",
+      expect.objectContaining({ title: "Lead atribuído a você", tag: "lead-assigned:lead-1", tipo: "lead_assigned" }),
+    );
+    expect(enviarPushDaOrgMock).not.toHaveBeenCalled();
+  });
+
+  it("lead com dono e lead.assigned já emitido: pula (não avisa duas vezes)", async () => {
+    banco.lead = { title: "Débora", owner_user_id: "u-ari", pipeline_id: null };
+    banco.atribuicoes = [{ id: "ev-assigned" }];
+    const r = await webPushInboundHandler.handle(evento());
     expect(r).toMatchObject({ status: "skipped", detail: "dono_avisado_pelo_assigned" });
+    expect(enviarPushAoUsuarioMock).not.toHaveBeenCalled();
+  });
+
+  it("lead com a IA de dona (prospecção): pula", async () => {
+    banco.lead = { title: "Débora", owner_user_id: null, owner_agent_id: "ag-1", pipeline_id: null };
+    const r = await webPushInboundHandler.handle(evento());
+    expect(r).toMatchObject({ status: "skipped", detail: "ia_e_dona" });
+    expect(enviarPushDaOrgMock).not.toHaveBeenCalled();
+  });
+
+  it("planilha importada por token: pula", async () => {
+    const r = await webPushInboundHandler.handle(evento({ actor_type: "api_token", via: "importacao_planilha" }));
+    expect(r).toMatchObject({ status: "skipped", detail: "planilha" });
+    expect(enviarPushDaOrgMock).not.toHaveBeenCalled();
+  });
+
+  it("lead que já não existe: pula", async () => {
+    banco.lead = null;
+    const r = await webPushInboundHandler.handle(evento());
+    expect(r).toMatchObject({ status: "skipped", detail: "lead_sumiu" });
     expect(enviarPushDaOrgMock).not.toHaveBeenCalled();
   });
 

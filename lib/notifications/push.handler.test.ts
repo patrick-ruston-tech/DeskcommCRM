@@ -241,7 +241,7 @@ describe("webPushInboundHandler", () => {
       expect(userIds).toEqual(["u-ana", "u-admin"]);
       expect(payload).toMatchObject({ body: "oi" });
       // A decisão é pedida para a conversa e a org DO EVENTO.
-      expect(carregarDestinatariosMock.mock.calls[0]!.slice(1)).toEqual(["org1", "conv-1", null]);
+      expect(carregarDestinatariosMock.mock.calls[0]!.slice(1, 4)).toEqual(["org1", "conv-1", null]);
     });
 
     it("falha ao decidir → cai para todos os que podem ver (aviso a mais incomoda; a menos perde cliente)", async () => {
@@ -260,6 +260,44 @@ describe("webPushInboundHandler", () => {
       expect(enviarPushAQuemVeAConversaMock).toHaveBeenCalledTimes(1);
       // Sem conversa nem há o que perguntar.
       expect(carregarDestinatariosMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("1ª mensagem recebida da conversa → pede a decisão como conversa NOVA", async () => {
+      fromMock.mockImplementation((tabela: string) => {
+        if (tabela !== "messages") return semLinha();
+        const q: Record<string, unknown> = {};
+        Object.assign(q, {
+          select: () => q,
+          eq: () => q,
+          neq: () => q,
+          limit: async () => ({ data: [], error: null }),
+        });
+        return q;
+      });
+      carregarDestinatariosMock.mockResolvedValueOnce({ tipo: "restrito", userIds: ["u-ari"] });
+      const result = await webPushInboundHandler.handle(inboundRow({ message_id: "m-1" }));
+      expect(result).toMatchObject({ status: "ok", detail: "sent:1;restrito:1;conversa_nova" });
+      expect(carregarDestinatariosMock.mock.calls[0]![5]).toEqual({ conversaNova: true });
+      fromMock.mockImplementation(() => semLinha());
+    });
+
+    it("mensagem do meio da conversa → decisão normal (a IA pode calar)", async () => {
+      fromMock.mockImplementation((tabela: string) => {
+        if (tabela !== "messages") return semLinha();
+        const q: Record<string, unknown> = {};
+        Object.assign(q, {
+          select: () => q,
+          eq: () => q,
+          neq: () => q,
+          limit: async () => ({ data: [{ id: "m-0" }], error: null }),
+        });
+        return q;
+      });
+      carregarDestinatariosMock.mockResolvedValueOnce({ tipo: "ninguem" });
+      const result = await webPushInboundHandler.handle(inboundRow({ message_id: "m-2" }));
+      expect(result).toMatchObject({ status: "skipped", detail: "ia_conduz" });
+      expect(carregarDestinatariosMock.mock.calls[0]![5]).toEqual({ conversaNova: false });
+      fromMock.mockImplementation(() => semLinha());
     });
 
     it("a IA conduz ('ninguem') → nenhum push, sem ler o contato", async () => {

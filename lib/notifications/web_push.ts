@@ -126,6 +126,14 @@ type EntregaDoPush = {
 
 export const EVENTO_DE_ENTREGA_DO_PUSH = "push.entrega";
 
+/** A conversa do aviso, quando a tag aponta uma (`msg:<id>`, `mention:<id>`). */
+function conversaDaTag(tag: string | undefined): string | null {
+  if (!tag) return null;
+  const [prefixo, id] = tag.split(":");
+  if ((prefixo === "msg" || prefixo === "mention") && id && /^[0-9a-f-]{36}$/i.test(id)) return id;
+  return null;
+}
+
 function servicoDoEndpoint(endpoint: string): string {
   try {
     return new URL(endpoint).host;
@@ -142,12 +150,17 @@ async function registrarEntrega(
   entrega: EntregaDoPush,
 ): Promise<void> {
   try {
+    // `conversation_id` no payload: a policy de `event_log`
+    // (`fn_evento_visivel_ao_atendente`) esconde do atendente a linha de uma
+    // conversa que ele não pode abrir — o log não fura a visibilidade.
+    const conversa = conversaDaTag(payload.tag);
     const { error } = await admin.from("event_log").insert({
       organization_id: organizationId,
-      event_type: EVENTO_DE_ENTREGA_DO_PUSH,
+      event_type: "push.entrega",
       entity_kind: "push",
       status: "done",
       payload: {
+        ...(conversa ? { conversation_id: conversa } : {}),
         tag: payload.tag ?? null,
         tipo: payload.tipo ?? null,
         usuarios: entrega.usuarios,

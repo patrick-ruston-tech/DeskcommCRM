@@ -24,6 +24,10 @@
  *    silêncio e abre o aviso `handoff` da Central, que vai ao celular por
  *    `central.aviso_criado` (`./push-dos-avisos.ts`). Dali em diante o silêncio
  *    deixa o comando em "aguardando" e as mensagens seguintes caem na regra 3.
+ *    EXCEÇÃO — a CONVERSA NOVA (`opcoes.conversaNova`: a 1ª mensagem recebida
+ *    da conversa) não cala: quem vende precisa saber que chegou alguém, mesmo
+ *    que a IA vá atender. Ela segue as regras 3 a 5; só as mensagens do meio
+ *    da triagem ficam caladas.
  * 3. Sem atendente, com dono de negócio aberto → o dono e os administradores,
  *    como na regra 1.
  * 4. Sem responsável, com distribuição automática (modo efetivo do canal
@@ -161,6 +165,7 @@ export async function carregarDestinatariosDaMensagem(
   conversationId: string,
   contactId: string | null = null,
   agora: Date = new Date(),
+  opcoes: { conversaNova?: boolean } = {},
 ): Promise<DestinatariosDaMensagem | null> {
   const conv = (await (db
     .from("conversations")
@@ -177,7 +182,11 @@ export async function carregarDestinatariosDaMensagem(
   const contato = contactId ?? conv.data.contact_id;
   // Sem atendente, a IA vem antes do dono do negócio (regra 2): conversando
   // com ela, ninguém é avisado, e nem o negócio precisa ser lido.
-  if (!conv.data.assigned_to_user_id && (await iaConduz(db, organizationId, conversationId, conv.data, contato, agora))) {
+  if (
+    !opcoes.conversaNova &&
+    !conv.data.assigned_to_user_id &&
+    (await iaConduz(db, organizationId, conversationId, conv.data, contato, agora))
+  ) {
     return { tipo: "ninguem" };
   }
   if (!conv.data.assigned_to_user_id && contato) {

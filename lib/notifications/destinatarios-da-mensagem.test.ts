@@ -378,6 +378,19 @@ describe("carregarDestinatariosDaMensagem — fila, plantão e IA", () => {
     expect(tabelasLidas(consultas)).not.toContain("attendant_availability");
   });
 
+  it("(iii-a') conversa NOVA com a IA no ar: não cala — segue a fila", async () => {
+    const { db } = stub({
+      conversations: { data: { ...SEM_DONO, ...ELEGIVEL, status: "ai_handling" } },
+      crm_leads: { data: [] },
+      contacts: { data: { force_human: false, is_blocked: false } },
+      ai_agents: { data: [AGENTE_NO_AR] },
+      ai_agent_versions: { data: [VERSAO_NO_NUMERO] },
+      organizations: { data: { settings: {} } },
+    });
+    const d = await carregarDestinatariosDaMensagem(db, "org-1", "conv-1", null, new Date(), { conversaNova: true });
+    expect(d).not.toEqual({ tipo: "ninguem" });
+  });
+
   it.each([
     ["agente pausado", { ai_agents: { data: [{ ...AGENTE_NO_AR, paused_at: "2026-10-01T00:00:00Z" }] } }],
     ["depois da passagem (silêncio durável)", { conversations: { data: { ...SEM_DONO, bot_silenced_until: "infinity" } } }],

@@ -26,6 +26,7 @@ import {
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { PushPayload } from "./push_payload";
 import { rotuloDoContato, SEM_NOME } from "@/lib/contacts/rotulo-do-contato";
+import { ORIGEM_DA_PLANILHA } from "@/lib/leads/planilha";
 
 export const WEB_PUSH_INBOUND_KEY = "web-push-inbound.v1";
 
@@ -53,7 +54,9 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
   const contactId = typeof row.payload.contact_id === "string" ? row.payload.contact_id : null;
   // Decidido antes de montar o payload: conversa que a IA conduz não avisa a
   // ninguém, e então nem nome nem foto do contato precisam ser lidos.
-  const destino = await destinatariosDoInbound(row.organization_id, conversationId, contactId);
+  const messageId = typeof row.payload.message_id === "string" ? row.payload.message_id : null;
+  const conversaNova = await ehConversaNova(row.organization_id, conversationId, messageId);
+  const destino = await destinatariosDoInbound(row.organization_id, conversationId, contactId, conversaNova);
   if (destino.tipo === "ninguem") {
     return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "ia_conduz" };
   }
@@ -114,8 +117,45 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
   // só saem para quem a RLS de `conversations` deixaria abrir a conversa.
   const soUsuarios = destino.tipo === "restrito" ? destino.userIds : undefined;
   const { sent } = await enviarPushAQuemVeAConversa(row.organization_id, conversationId, payload, soUsuarios);
-  const detail = soUsuarios ? `sent:${sent};restrito:${soUsuarios.length}` : `sent:${sent}`;
+  const detail =
+    (soUsuarios ? `sent:${sent};restrito:${soUsuarios.length}` : `sent:${sent}`) +
+    (conversaNova ? ";conversa_nova" : "");
   return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "ok", detail };
+}
+
+/**
+ * A mensagem é a 1ª RECEBIDA da conversa? Nenhuma outra mensagem `inbound`
+ * nela além desta. É o "chegou alguém novo" que avisa mesmo com a IA
+ * atendendo (`./destinatarios-da-mensagem.ts`, exceção da regra 2). Sem o id da
+ * mensagem ou com falha de leitura: `false`, o comportamento de antes.
+ */
+async function ehConversaNova(
+  organizationId: string,
+  conversationId: string,
+  messageId: string | null,
+): Promise<boolean> {
+  if (!messageId) return false;
+  try {
+    const { data, error } = await createAdminClient()
+      .from("messages")
+      .select("id")
+      .eq("organization_id", organizationId)
+      .eq("conversation_id", conversationId)
+      .eq("direction", "inbound")
+      .neq("id", messageId)
+      .limit(1);
+    if (error) {
+      logger.warn("push_conversa_nova_falhou", { conversation_id: conversationId, detail: error.message });
+      return false;
+    }
+    return ((data ?? []) as unknown[]).length === 0;
+  } catch (err) {
+    logger.warn("push_conversa_nova_falhou", {
+      conversation_id: conversationId,
+      detail: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }
 
 /**
@@ -132,6 +172,7 @@ async function destinatariosDoInbound(
   organizationId: string,
   conversationId: string,
   contactId: string | null,
+  conversaNova = false,
 ): Promise<DestinatariosDaMensagem> {
   try {
     const destino = await carregarDestinatariosDaMensagem(
@@ -139,6 +180,8 @@ async function destinatariosDoInbound(
       organizationId,
       conversationId,
       contactId,
+      new Date(),
+      { conversaNova },
     );
     return destino ?? { tipo: "todos" };
   } catch (err) {
@@ -219,26 +262,31 @@ async function handleAvisoQuePedeGente(row: EventRow): Promise<HandlerResult> {
 async function leadBits(organizationId: string, leadId: string): Promise<{
   title: string;
   ownerUserId: string | null;
+  ownerAgentId: string | null;
   pipelineId: string | null;
   valor: ReturnType<typeof valorDoNegocio>;
+  existe: boolean;
 }> {
   const admin = createAdminClient();
   const { data } = await admin
     .from("crm_leads")
-    .select("title, owner_user_id, pipeline_id, value_cents, currency")
+    .select("title, owner_user_id, owner_agent_id, pipeline_id, value_cents, currency")
     .eq("id", leadId)
     .eq("organization_id", organizationId)
     .maybeSingle();
   const row = data as {
     title?: string | null;
     owner_user_id?: string | null;
+    owner_agent_id?: string | null;
     pipeline_id?: string | null;
     value_cents?: number | null;
     currency?: string | null;
   } | null;
   return {
+    existe: row !== null,
     title: row?.title?.trim() || "Lead",
     ownerUserId: row?.owner_user_id ?? null,
+    ownerAgentId: row?.owner_agent_id ?? null,
     pipelineId: row?.pipeline_id ?? null,
     valor: valorDoNegocio(row),
   };
@@ -261,18 +309,20 @@ async function enviarParaUsuario(
 }
 
 /**
- * `lead.created` — o lead que CHEGOU (formulário, webhook, API, IA) e nasceu
- * SEM DONO avisa quem vende: os membros ativos de papel `agent`. Sem isto o
- * lead sem dono não ia a celular nenhum — a vendedora só o via abrindo o funil.
+ * `lead.created` — o lead que CHEGOU (formulário, webhook, API, IA) avisa quem
+ * vai atendê-lo:
  *
- *   - Lead com dono: pula. O dono já recebe "Lead atribuído a você" pelo
- *     `lead.assigned` do mesmo nascimento; avisar de novo seria o mesmo aviso
- *     duas vezes.
- *   - Lead criado por uma PESSOA (`metadata.actor_type = 'user'`): pula. Quem
- *     criou já sabe, e a importação de planilha (milhares de leads de uma vez)
- *     é criada por pessoa — não pode virar milhares de pushes.
- *   - Sem `agent` ativo na organização: pula (`sem_vendedor`). A gestão já tem
- *     o funil e a Central; o aviso aqui é para quem atende.
+ *   - Nasceu com DONO pessoa: "Lead atribuído a você" ao dono, com a MESMA tag
+ *     do `lead.assigned` (`lead-assigned:<id>`). O gatilho do banco não emite
+ *     `lead.assigned` no INSERT, então o dono que vem já no nascimento não era
+ *     avisado. Se um `lead.assigned` deste lead já existe, pula: ele avisou.
+ *   - Nasceu com a IA de dona (`owner_agent_id`, ex.: prospecção): pula. A IA
+ *     conduz, e a passagem para pessoa avisa pela Central.
+ *   - Sem dono: "Novo lead" aos membros ativos de papel `agent`.
+ *   - Criado por PESSOA (`actor_type = 'user'`) ou por planilha
+ *     (`metadata.via = ORIGEM_DA_PLANILHA`, inclusive por token): pula. Quem
+ *     criou já sabe, e importação não pode virar milhares de pushes.
+ *   - Lead que já não existe: pula.
  *
  * O tipo é `lead_assigned`: quem calou "lead atribuído" no aparelho cala
  * também este — é a mesma família de aviso, e a tela não ganha opção nova.
@@ -283,11 +333,40 @@ async function handleLeadNovo(row: EventRow): Promise<HandlerResult> {
   if (row.metadata?.actor_type === "user") {
     return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "criado_por_pessoa" };
   }
-  const lead = await leadBits(row.organization_id, leadId);
-  if (lead.ownerUserId) {
-    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "dono_avisado_pelo_assigned" };
+  if (row.metadata?.via === ORIGEM_DA_PLANILHA) {
+    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "planilha" };
   }
+  const lead = await leadBits(row.organization_id, leadId);
+  if (!lead.existe) return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "lead_sumiu" };
   const admin = createAdminClient();
+  const { idioma } = await organizacaoDoPush(admin, row.organization_id);
+  const href = hrefDoLead(lead.pipelineId);
+
+  if (lead.ownerUserId) {
+    const { data: atribuicoes, error: erroAtribuicao } = await admin
+      .from("event_log")
+      .select("id")
+      .eq("organization_id", row.organization_id)
+      .eq("event_type", "lead.assigned")
+      .eq("entity_id", leadId)
+      .limit(1);
+    if (erroAtribuicao) throw new Error(`Não foi possível ler a atribuição do lead: ${erroAtribuicao.message}`);
+    if (((atribuicoes ?? []) as unknown[]).length > 0) {
+      return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "dono_avisado_pelo_assigned" };
+    }
+    return enviarParaUsuario(row.organization_id, lead.ownerUserId, {
+      title: traduzir("Lead atribuído a você", idioma),
+      body: truncar(lead.title),
+      corpoSemPrevia: truncar(lead.title),
+      tag: `${NOTIFY_KINDS.lead_assigned.tagPrefix}:${leadId}`,
+      href,
+      tipo: "lead_assigned",
+    });
+  }
+  if (lead.ownerAgentId) {
+    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "ia_e_dona" };
+  }
+
   const { data, error } = await admin
     .from("user_organizations")
     .select("user_id")
@@ -299,17 +378,20 @@ async function handleLeadNovo(row: EventRow): Promise<HandlerResult> {
   if (vendedores.length === 0) {
     return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "sem_vendedor" };
   }
-  const { idioma } = await organizacaoDoPush(admin, row.organization_id);
-  const { sent } = await enviarPushDaOrg(row.organization_id, {
-    title: traduzir("Novo lead", idioma),
-    body: truncar(lead.title),
-    corpoSemPrevia: truncar(lead.title),
-    // Tag própria, fora de `PREFIXOS_COM_AVISO_LOCAL` do service worker: a
-    // página não mostra este aviso sozinha, então ele toca mesmo com o app aberto.
-    tag: `lead-new:${leadId}`,
-    href: hrefDoLead(lead.pipelineId),
-    tipo: "lead_assigned",
-  }, { soUsuarios: vendedores });
+  const { sent } = await enviarPushDaOrg(
+    row.organization_id,
+    {
+      title: traduzir("Novo lead", idioma),
+      body: truncar(lead.title),
+      corpoSemPrevia: truncar(lead.title),
+      // Tag própria, fora de `PREFIXOS_COM_AVISO_LOCAL` do service worker: a
+      // página não mostra este aviso sozinha, então ele toca mesmo com o app aberto.
+      tag: `lead-new:${leadId}`,
+      href,
+      tipo: "lead_assigned",
+    },
+    { soUsuarios: vendedores },
+  );
   return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "ok", detail: `sent:${sent};vendedores:${vendedores.length}` };
 }
 
