@@ -127,6 +127,14 @@ export interface DadosDoPasso {
  * primeiro seria cobrar um passo a mais para chegar ao mesmo lugar.
  */
 export async function dadosDoPasso(orgId: string, negocio: string): Promise<DadosDoPasso> {
+  // Exportada de um arquivo "use server", esta função também é uma Server
+  // Action — chamável com QUALQUER `orgId` — e lê pelo client de serviço o
+  // agente e o funil da organização (e chama a IA). Só segue para quem tem
+  // vínculo pleno nessa organização: `requireOnboardingCtx(orgId)` recusa o id
+  // que não é membership real, e o vínculo só agenda (8010) nunca aparece numa
+  // Server Action.
+  const ctx = await requireOnboardingCtx(orgId);
+  if (ctx.orgId !== orgId) throw new OnboardingError("forbidden", "Organização fora do seu acesso.");
   const admin = createAdminClient();
   const atual = await carregarQuadroAtual(admin, orgId);
 

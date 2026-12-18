@@ -35,7 +35,11 @@ async function membrosAtivos(
     .from("user_organizations")
     .select("user_id, role")
     .eq("organization_id", organizationId)
-    .is("revoked_at", null);
+    .is("revoked_at", null)
+    // Migration 8010: o vínculo só agenda não recebe aviso da empresa — o
+    // conteúdo do push (nome do contato, trecho da mensagem) é exatamente o que
+    // ele não pode ver.
+    .is("escopo", null);
   if (error) {
     logger.warn("push_membros_ativos_falhou", { detail: error.message });
     return null;

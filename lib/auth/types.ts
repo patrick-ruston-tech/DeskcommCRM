@@ -143,6 +143,11 @@ export function somenteOProprio(modo: unknown): boolean {
 
 export interface UserOrgMembership {
   interface_settings?: InterfaceSettings;
+  /**
+   * Migration 8010: vínculo só agenda (`lib/auth/escopo.ts`). `null`/ausente =
+   * acesso de sempre. Presente, o vínculo só aparece nas requisições liberadas.
+   */
+  escopo?: import("@/lib/auth/escopo").EscopoDoVinculo | null;
   organization_id: string;
   organization_name: string;
   role: Role;
