@@ -3,14 +3,12 @@ import { describe, expect, it } from "vitest";
 import { filtroDoGeral, podarArquivoDeWebhooks } from "@/lib/channels/retencao-do-arquivo";
 
 /**
- * O CORPO DAS LIGAÇÕES DO 3C FICA MAIS TEMPO — e SÓ o delas (fork Ruston,
- * 12/12/2026).
+ * O CORPO DOS EVENTOS DO 3C FICA MAIS TEMPO (fork Ruston).
  *
- * O painel comercial lê as ligações (`3c.call-history-was-created`) do
- * `webhook_events_log`; com o corpo esvaziado em D+7 o histórico sumia em uma
- * semana. O conserto é uma EXCEÇÃO por `event_type` exato, e não o prazo geral:
- * o geral vale para WAHA/Meta e para `3c.campanha_fora_do_filtro` (lead de
- * outro cliente), e a cascata LGPD não limpa este arquivo — só a poda limpa.
+ * 12/12/2026: o painel comercial lê as ligações (`3c.call-history-was-created`)
+ * do `webhook_events_log`; com o corpo esvaziado em D+7 o histórico sumia em
+ * uma semana. Nasceu como EXCEÇÃO por `event_type` exato. A cascata LGPD não
+ * limpa este arquivo — só a poda limpa.
  *
  * 18/12/2026 (decisão do Gabriel): a exceção passou a ser por PREFIXO `3c.` —
  * todo evento do 3C, inclusive `3c.campanha_fora_do_filtro` (campanha MANUAL) e
