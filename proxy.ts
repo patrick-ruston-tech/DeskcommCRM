@@ -13,6 +13,13 @@ import { marcaDaSaida } from "@/lib/branding/saida";
 import { validarIdentidade } from "@/lib/supabase/identidade-validada";
 import { CABECALHO_SEM_CSS, PARAMETRO_SEM_CSS } from "@/lib/branding/sem-css-personalizado";
 import {
+  CABECALHO_DO_METODO,
+  CODIGO_ESCOPO_RESTRITO,
+  PAGINA_DO_ESCOPO,
+  caminhoGovernadoPeloEscopo,
+  caminhoLiberadoAoEscopo,
+} from "@/lib/auth/escopo";
+import {
   verifyImpersonateCookieEdge,
   IMPERSONATE_COOKIE_NAME_EDGE,
 } from "@/lib/impersonate/cookie-edge";
@@ -33,6 +40,9 @@ export async function proxy(request: NextRequest) {
   // O caminho atual, para os Server Components (o `next` do desafio de MFA em
   // `exigirProvaDeMfa`). Mesma regra: antes do `next`, e sempre gravado.
   request.headers.set("x-pathname", request.nextUrl.pathname);
+  // Migration 8010: o método vai junto do caminho para a régua do vínculo só
+  // agenda (`lib/auth/escopo.ts`). SOBRESCRITO aqui: o cliente não o forja.
+  request.headers.set(CABECALHO_DO_METODO, request.method);
   // O id da requisição (#3971): o que veio do navegador, se for um UUID, ou um
   // novo. Mesma regra: antes do `next`, para chegar a quem lê `x-request-id`
   // (Server Actions, `requestIdOf(req)`) e daí ao audit log.
@@ -78,7 +88,11 @@ export async function proxy(request: NextRequest) {
     if (recusa) return recusa;
   }
 
-  if (isPublicPath(pathname)) {
+  // Caminho público SEM sessão segue como sempre. Com o cookie de sessão, o
+  // caminho público ainda passa pelo portão do vínculo só agenda (8010): várias
+  // rotas "públicas" aceitam sessão OU token e resolvem a org por conta própria.
+  const publico = isPublicPath(pathname);
+  if (publico && !temCookieDeSessao(request)) {
     return response;
   }
 
@@ -131,6 +145,18 @@ export async function proxy(request: NextRequest) {
   const {
     data: { user },
   } = await validarIdentidade(() => supabase.auth.getUser(), request.cookies.getAll());
+
+  if (!user && publico) {
+    return response;
+  }
+
+  if (user && caminhoGovernadoPeloEscopo(pathname)) {
+    const recusa = await portaoDoEscopo(supabase, user.id, request, requestId);
+    if (recusa) return recusa;
+  }
+  if (publico) {
+    return response;
+  }
 
   if (!user) {
     // API routes must respond with JSON envelope (contract: {error:{code,message}})
@@ -199,6 +225,69 @@ export async function proxy(request: NextRequest) {
   }
 
   return response;
+}
+
+function temCookieDeSessao(request: NextRequest): boolean {
+  return request.cookies.getAll().some((c) => c.name === COOKIE_NAME || c.name.startsWith(`${COOKIE_NAME}.`));
+}
+
+/**
+ * O PORTÃO DO VÍNCULO SÓ AGENDA (migration 8010, `lib/auth/escopo.ts`).
+ *
+ * Pergunta ao banco (`fn_escopo_da_sessao`) se a sessão, na organização do
+ * cookie `active_org`, é vínculo restrito — e guarda a resposta por 30 s por
+ * pessoa e organização, para não somar uma ida ao banco a cada navegação de
+ * quem não tem escopo nenhum (a resposta `null` também é guardada). Fora da
+ * lista: tela → `/app/agenda`; API → 403 `escopo_restrito`. Falha de leitura
+ * falha FECHADO só para quem já se sabe restrito; para os demais, segue (a RLS
+ * continua negando o vínculo restrito de qualquer jeito).
+ */
+const ESCOPO_TTL_MS = 30_000;
+const escopoEmCache = new Map<string, { restrito: boolean; ate: number }>();
+
+async function sessaoRestrita(
+  supabase: { rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> },
+  userId: string,
+  orgDoCookie: string | null,
+): Promise<boolean> {
+  const chave = `${userId}:${orgDoCookie ?? "-"}`;
+  const agora = Date.now();
+  const guardado = escopoEmCache.get(chave);
+  if (guardado && guardado.ate > agora) return guardado.restrito;
+  const { data, error } = await supabase.rpc("fn_escopo_da_sessao", {
+    p_org: orgDoCookie && UUID.test(orgDoCookie) ? orgDoCookie : null,
+  });
+  if (error) return guardado?.restrito ?? false;
+  const restrito = data !== null && data !== undefined;
+  if (escopoEmCache.size > 5000) escopoEmCache.clear();
+  escopoEmCache.set(chave, { restrito, ate: agora + ESCOPO_TTL_MS });
+  return restrito;
+}
+
+async function portaoDoEscopo(
+  supabase: Parameters<typeof sessaoRestrita>[0],
+  userId: string,
+  request: NextRequest,
+  requestId: string,
+): Promise<NextResponse | null> {
+  const orgDoCookie = request.cookies.get("active_org")?.value ?? null;
+  if (!(await sessaoRestrita(supabase, userId, orgDoCookie))) return null;
+  const { pathname } = request.nextUrl;
+  if (caminhoLiberadoAoEscopo(pathname, request.method)) {
+    // Server Action em tela liberada passa: `loadAuthUser` esconde o vínculo
+    // restrito de toda action (`requisicaoEnxergaOEscopo`).
+    return null;
+  }
+  if (pathname.startsWith("/api/")) {
+    return new NextResponse(
+      JSON.stringify({
+        error: { code: CODIGO_ESCOPO_RESTRITO, message: "Este acesso é só da agenda." },
+      }),
+      { status: 403, headers: { "content-type": "application/json", "x-request-id": requestId } },
+    );
+  }
+  // Server Action (POST com `next-action`) em tela fora da lista também cai aqui.
+  return NextResponse.redirect(new URL(PAGINA_DO_ESCOPO, request.url), 303);
 }
 
 export const config = {

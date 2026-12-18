@@ -20,6 +20,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { isServiceRoleConfigured } from "@/lib/audit";
 import { PAPEL_MINIMO_DA_LISTA } from "@/lib/agenda/lista-de-pessoas";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { loadAuthUser } from "@/lib/auth/server";
 import { rotulosDosResponsaveisDaAgenda } from "@/lib/agenda/rotulos-dos-responsaveis";
 import { traduzir } from "@/lib/i18n/dicionario";
 
@@ -44,11 +45,19 @@ export async function GET(req: NextRequest): Promise<Response> {
   const teto = await tetoDeEscritaDoToken(authz, "agenda_pessoas", requestId); if (teto) return teto;
   const orgId = authz.organizationId; // fonte confiável (cookie validado ou linha do token)
 
+  // Migration 8010: o vínculo só agenda vê só a si mesmo na barra de pessoas.
+  // A lista sai pelo client de serviço, então o corte é aqui.
+  const restrito = !!(await loadAuthUser())?.organizations.find(
+    (o) => o.organization_id === orgId,
+  )?.escopo;
   const client = isServiceRoleConfigured() ? createAdminClient() : authz.supabase;
-  const { data: rows, error } = await client
+  let consulta = client
     .from("user_organizations")
     .select("user_id, role")
-    .eq("organization_id", orgId)
+    .eq("organization_id", orgId);
+  if (restrito && authz.actor?.type === "user") consulta = consulta.eq("user_id", authz.actor.id);
+  else if (restrito) return fail("forbidden_role", "Permissão insuficiente.", 403, { requestId });
+  const { data: rows, error } = await consulta
     // Revogado não tem agenda para mostrar hoje: a barra de pessoas da agenda
     // é de quem atende, e ex-membro ali só confunde. (Diferente de
     // `/api/v1/team`, onde a linha revogada CONTINUA porque é de lá que se
