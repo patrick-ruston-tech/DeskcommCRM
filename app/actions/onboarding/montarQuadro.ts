@@ -133,8 +133,8 @@ export async function dadosDoPasso(orgId: string, negocio: string): Promise<Dado
   // vínculo pleno nessa organização: `requireOnboardingCtx(orgId)` recusa o id
   // que não é membership real, e o vínculo só agenda (8010) nunca aparece numa
   // Server Action.
-  const ctx = await requireOnboardingCtx(orgId);
-  if (ctx.orgId !== orgId) throw new OnboardingError("forbidden", "Organização fora do seu acesso.");
+  const acesso = await requireOnboardingCtx(orgId);
+  if (acesso.orgId !== orgId) throw new OnboardingError("forbidden", "Organização fora do seu acesso.");
   const admin = createAdminClient();
   const atual = await carregarQuadroAtual(admin, orgId);
 
