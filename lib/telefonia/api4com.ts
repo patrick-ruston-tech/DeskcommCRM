@@ -75,6 +75,8 @@ export function interpretarDiscagem(status: number, corpo: unknown): ResultadoDa
   const erro = j.error && typeof j.error === "object" ? (j.error as Record<string, unknown>) : null;
   const msg = String(erro?.message ?? j.message ?? j.detail ?? "")
     .replace(/\s+/g, " ")
+    // o provedor pode repetir o número no erro: nunca grava sequência longa de dígitos
+    .replace(/\+?\d[\d\s().-]{5,}\d/g, "[número]")
     .slice(0, 200);
   if (status >= 200 && status < 300) return { ok: true, chamadaId: j.id != null ? String(j.id) : null };
   if (status === 401 || status === 403)
@@ -255,7 +257,8 @@ export async function buscarCdrsNaApi4com(p: {
     const filtro = encodeURIComponent(
       JSON.stringify({
         where: { started_at: { between: [rotulo4com(p.deS), rotulo4com(p.ateS)] } },
-        order: "started_at DESC",
+        // ASC: a ligação procurada começa perto do início da janela (conta compartilhada)
+        order: "started_at ASC",
         limit: limite,
         skip: i * limite,
       }),

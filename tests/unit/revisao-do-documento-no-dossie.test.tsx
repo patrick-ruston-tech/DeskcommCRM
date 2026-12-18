@@ -142,6 +142,12 @@ describe("a revisão do documento aparece NO CARD do negócio (#3316)", () => {
     expect(screen.getByRole("button", { name: "Descartar" })).toBeInTheDocument();
 
     // A rota chamada é a do CARD deste negócio — não uma lista global.
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("/api/v1/leads/lead-1/field-proposals");
+    // (o botão Ligar do dossiê também consulta /api/v1/telefonia/me; por isso se
+    // procura a chamada das propostas, em vez de exigir que seja a primeira)
+    const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain("/api/v1/leads/lead-1/field-proposals");
+    for (const u of urls.filter((x) => x.includes("field-proposals"))) {
+      expect(u).toBe("/api/v1/leads/lead-1/field-proposals");
+    }
   });
 });

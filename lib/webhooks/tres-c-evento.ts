@@ -40,7 +40,7 @@ import { pedirTranscricao } from "@/lib/webhooks/tres-c-transcricao";
 import {
   CONECTOU,
   EVENTO_CONECTOU,
-  MOTIVO_DA_PERDA_DO_TRES_C,
+  motivoDaPerdaDoTresC,
   campanhaPermitida,
   categoriaDaTabulacao,
   etapaDaCategoria,
@@ -99,7 +99,7 @@ export interface ResultadoDoTresC {
   /** O pedido de transcrição foi publicado no `event_log`? */
   transcricaoPedida?: boolean;
   /** A ligação ficou gravada no negócio (`voice_calls` + linha do tempo)? */
-  ligacaoGravada?: "gravada" | "ja_existia" | "falhou";
+  ligacaoGravada?: "gravada" | "ja_existia" | "falhou" | "sem_telefone";
 }
 
 /** A coluna de `custom_fields` do negócio que guarda `cv-<id>`. */
@@ -184,6 +184,17 @@ async function etapasDoFunil(admin: SupabaseClient, orgId: string, pipelineId: s
   return ((data as Etapa[] | null) ?? []).map((e) => ({ ...e, position: Number(e.position) }));
 }
 
+/** O `settings` do funil (rótulos de perda). Falha de leitura vira null → "other". */
+async function settingsDoFunil(admin: SupabaseClient, orgId: string, pipelineId: string): Promise<unknown> {
+  const { data } = await admin
+    .from("crm_pipelines")
+    .select("settings")
+    .eq("organization_id", orgId)
+    .eq("id", pipelineId)
+    .maybeSingle();
+  return (data as { settings?: unknown } | null)?.settings ?? null;
+}
+
 /** A tarefa desta chamada já existe? (o reenvio depois de uma falha no meio) */
 async function tarefaJaCriada(admin: SupabaseClient, orgId: string, leadId: string, marcador: string): Promise<boolean> {
   const { data, error } = await admin
@@ -243,16 +254,29 @@ export async function gravarALigacaoDoEvento(
   negocio: Pick<NegocioAchado, "id" | "contact_id">,
   origem: "webhook" | "backfill",
   requestId: string,
-): Promise<"gravada" | "ja_existia" | "falhou"> {
+): Promise<"gravada" | "ja_existia" | "falhou" | "sem_telefone"> {
   if (!lido.chamadaId) return "falhou";
   try {
+    // Negócio achado pelo identificador num evento sem telefone: usa o do contato
+    // (voice_calls.peer_phone é NOT NULL). Sem nenhum, não grava e diz por quê.
+    let telefone = lido.telefone;
+    if (!telefone && negocio.contact_id) {
+      const { data } = await admin
+        .from("contacts")
+        .select("phone_number")
+        .eq("organization_id", orgId)
+        .eq("id", negocio.contact_id)
+        .maybeSingle();
+      telefone = (data as { phone_number?: string | null } | null)?.phone_number ?? null;
+    }
+    if (!telefone) return "sem_telefone";
     return await gravarLigacaoDo3C(admin, {
       organizationId: orgId,
       chamadaId: lido.chamadaId,
       leadId: negocio.id,
       contactId: negocio.contact_id,
       usuarioId: null,
-      telefone: lido.telefone,
+      telefone,
       agente: lido.agente,
       campanha: lido.campanha,
       tabulacao: lido.qualificacao.nome,
@@ -526,7 +550,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
           await moveLeadHandler(admin, ctx, negocio.id, {
             to_stage_id: alvo.id,
             reason: `3C: ${lido.qualificacao.nome ?? categoria}`,
-            ...(alvo.is_lost ? { lost_reason: MOTIVO_DA_PERDA_DO_TRES_C } : {}),
+            ...(alvo.is_lost ? { lost_reason: motivoDaPerdaDoTresC(categoria, await settingsDoFunil(admin, orgId, pipelineId)) } : {}),
           });
           movido = true;
         } catch (err) {

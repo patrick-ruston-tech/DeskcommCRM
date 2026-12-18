@@ -117,7 +117,11 @@ export async function guardarConta(p: {
     campos.webhook_token_hash = hashDoTokenDoWebhook(tokenDoWebhook);
   }
 
-  const { error } = await p.admin.from("telefonia_api4com").upsert(campos, { onConflict: "organization_id" });
+  // Conta existente: UPDATE (o upsert confere NOT NULL das colunas do token na
+  // linha proposta e daria erro ao editar sem redigitar o token).
+  const { error } = existente
+    ? await p.admin.from("telefonia_api4com").update(campos).eq("organization_id", p.orgId)
+    : await p.admin.from("telefonia_api4com").insert(campos);
   if (error) return { ok: false, motivo: "banco", detalhe: error.message };
 
   await audit({
