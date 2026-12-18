@@ -259,6 +259,9 @@ async function chegouAlguem(
   conversationId: string,
   mensagem: MensagemQueChegou,
 ): Promise<boolean> {
+  // Hora ilegível: não há janela para medir — cala, o comportamento de antes.
+  const criadaEm = Date.parse(mensagem.criadaEm);
+  if (Number.isNaN(criadaEm)) return false;
   const antes = await (db
     .from("messages")
     .select("id")
@@ -266,7 +269,7 @@ async function chegouAlguem(
     .eq("conversation_id", conversationId)
     .neq("id", mensagem.id)
     .lt("created_at", mensagem.criadaEm)
-    .gte("created_at", new Date(Date.parse(mensagem.criadaEm) - JANELA_DE_CHEGADA_MS).toISOString())
+    .gte("created_at", new Date(criadaEm - JANELA_DE_CHEGADA_MS).toISOString())
     .limit(1) as Resultado<Array<{ id: string }>>);
   if (antes.error) throw new Error(antes.error.message);
   return (antes.data ?? []).length === 0;
