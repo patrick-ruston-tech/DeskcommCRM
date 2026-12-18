@@ -1067,6 +1067,13 @@ export const AUDIT_ACTIONS = [
   "call.created",
   "voip_trunk.created",
   "voip_trunk.updated",
+  // Botão Ligar pela API4COM (fork 8004): conta da organização, ramal do
+  // usuário e cada ligação pedida. Metadata sem token e sem telefone inteiro.
+  "telefonia_api4com.created",
+  "telefonia_api4com.updated",
+  "telefonia_ramal.updated",
+  "telefonia_ligacao.pedida",
+  "telefonia_3c.backfill",
 
   // Chamada de voz WhatsApp (spec 18, migration 0234). Ligá-la vincula um
   // SEGUNDO aparelho ao número que já atende, por um caminho que não é o
