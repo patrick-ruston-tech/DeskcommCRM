@@ -11,7 +11,11 @@ import {
   enviarPushDaEtapaAQuemVeONegocio,
   enviarPushDaOrg,
 } from "./web_push";
-import { carregarDestinatariosDaMensagem, type DestinatariosDaMensagem } from "./destinatarios-da-mensagem";
+import {
+  carregarDestinatariosDaMensagem,
+  type DestinatariosDaMensagem,
+  type MensagemQueChegou,
+} from "./destinatarios-da-mensagem";
 import { logger } from "@/lib/logger";
 import { vapidPronto } from "./vapid";
 import { organizacaoDoPush, pushDoAvisoDaCentral } from "./push-dos-avisos";
@@ -55,8 +59,8 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
   // Decidido antes de montar o payload: conversa que a IA conduz não avisa a
   // ninguém, e então nem nome nem foto do contato precisam ser lidos.
   const messageId = typeof row.payload.message_id === "string" ? row.payload.message_id : null;
-  const conversaNova = await ehConversaNova(row.organization_id, conversationId, messageId);
-  const destino = await destinatariosDoInbound(row.organization_id, conversationId, contactId, conversaNova);
+  const mensagem = messageId && row.created_at ? { id: messageId, criadaEm: row.created_at } : null;
+  const destino = await destinatariosDoInbound(row.organization_id, conversationId, contactId, mensagem);
   if (destino.tipo === "ninguem") {
     return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "ia_conduz" };
   }
@@ -105,7 +109,7 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
       icon = signed?.signedUrl ?? null;
     }
   }
-  const payload = montarPayloadDeInbound({
+  const montado = montarPayloadDeInbound({
     brand: marca.nome,
     conversationId,
     preview: body,
@@ -113,6 +117,11 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
     icon,
     corpoSemPrevia,
   });
+  // Conversa nova que a IA calaria: a página (rota `aviso-de-mensagem`) não
+  // avisa, então a tag sai do prefixo `msg` — o service worker só cala com o
+  // app à vista as tags que a página também mostra (`PREFIXOS_COM_AVISO_LOCAL`).
+  const conversaNova = destino.tipo !== "ninguem" && destino.iaCalaria === true;
+  const payload = conversaNova ? { ...montado, tag: `msg-new:${conversationId}` } : montado;
   // Quem DEVE ser avisado (`destino`) nunca alarga quem PODE ver: nome e prévia
   // só saem para quem a RLS de `conversations` deixaria abrir a conversa.
   const soUsuarios = destino.tipo === "restrito" ? destino.userIds : undefined;
@@ -121,41 +130,6 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
     (soUsuarios ? `sent:${sent};restrito:${soUsuarios.length}` : `sent:${sent}`) +
     (conversaNova ? ";conversa_nova" : "");
   return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "ok", detail };
-}
-
-/**
- * A mensagem é a 1ª RECEBIDA da conversa? Nenhuma outra mensagem `inbound`
- * nela além desta. É o "chegou alguém novo" que avisa mesmo com a IA
- * atendendo (`./destinatarios-da-mensagem.ts`, exceção da regra 2). Sem o id da
- * mensagem ou com falha de leitura: `false`, o comportamento de antes.
- */
-async function ehConversaNova(
-  organizationId: string,
-  conversationId: string,
-  messageId: string | null,
-): Promise<boolean> {
-  if (!messageId) return false;
-  try {
-    const { data, error } = await createAdminClient()
-      .from("messages")
-      .select("id")
-      .eq("organization_id", organizationId)
-      .eq("conversation_id", conversationId)
-      .eq("direction", "inbound")
-      .neq("id", messageId)
-      .limit(1);
-    if (error) {
-      logger.warn("push_conversa_nova_falhou", { conversation_id: conversationId, detail: error.message });
-      return false;
-    }
-    return ((data ?? []) as unknown[]).length === 0;
-  } catch (err) {
-    logger.warn("push_conversa_nova_falhou", {
-      conversation_id: conversationId,
-      detail: err instanceof Error ? err.message : String(err),
-    });
-    return false;
-  }
 }
 
 /**
@@ -172,7 +146,7 @@ async function destinatariosDoInbound(
   organizationId: string,
   conversationId: string,
   contactId: string | null,
-  conversaNova = false,
+  mensagem: MensagemQueChegou | null = null,
 ): Promise<DestinatariosDaMensagem> {
   try {
     const destino = await carregarDestinatariosDaMensagem(
@@ -181,7 +155,7 @@ async function destinatariosDoInbound(
       conversationId,
       contactId,
       new Date(),
-      { conversaNova },
+      { mensagem },
     );
     return destino ?? { tipo: "todos" };
   } catch (err) {
