@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  etapaDaCategoria,
+  etapasDoFieldMap,
+  ligacaoAtendida,
+  regraDeRegistroDoFieldMap,
+  registrarForaDoFiltro,
   categoriaDaTabulacao,
   fonteDoTresC,
   isTresCPayload,
@@ -228,5 +233,32 @@ describe("gravação no evento", () => {
     expect(lerEventoDoTresC(historico("Atendeu", { recordings: [{ url: "https://x.3c.plus/a.mp3" }] }))!.gravacao).toBe("https://x.3c.plus/a.mp3");
     expect(lerEventoDoTresC(historico("Atendeu", { recording: "2023/06/29/arquivo" }))!.gravacao).toBeNull();
     expect(lerEventoDoTresC(historico("Atendeu"))!.gravada).toBeNull();
+  });
+});
+
+// ─── fork 8004: mapa de etapas da fonte, atendida sem tabulação, registro fora do filtro ───
+describe("fork 8004", () => {
+  it("field_map.etapas sobrepõe o padrão por categoria; null explícito = não move", () => {
+    const m = etapasDoFieldMap({ etapas: { nao_atendeu: "Em contato", retorno: null, lixo: "x" } });
+    expect(etapaDaCategoria("nao_atendeu", m)).toBe("Em contato");
+    expect(etapaDaCategoria("retorno", m)).toBeNull();
+    expect(etapaDaCategoria("visita_agendada", m)).toBe("Visita Agendada");
+    expect(etapasDoFieldMap({ campanhas: ["1"] })).toBeNull();
+  });
+  it("atendida: pela tabulação, ou 20 s de conversa quando não há tabulação", () => {
+    expect(ligacaoAtendida("visita_agendada", 0)).toBe(true);
+    expect(ligacaoAtendida("nao_atendeu", 300)).toBe(false);
+    expect(ligacaoAtendida("nao_mapeada", 478)).toBe(true);
+    expect(ligacaoAtendida("nao_mapeada", 4)).toBe(false);
+    expect(ligacaoAtendida("nao_mapeada", null)).toBe(false);
+  });
+  it("registro fora do filtro exige campanha E agente das listas", () => {
+    const regra = regraDeRegistroDoFieldMap({ registrar_ligacoes: { campanhas: ["MANUAL"], agentes: ["Arielle"] } });
+    expect(registrarForaDoFiltro({ campanha: "MANUAL", campanhaId: "1", agente: "Arielle" }, regra)).toBe(true);
+    expect(registrarForaDoFiltro({ campanha: "manual", campanhaId: null, agente: "arielle" }, regra)).toBe(true);
+    expect(registrarForaDoFiltro({ campanha: "MANUAL", campanhaId: null, agente: "Lucas Ribeiro" }, regra)).toBe(false);
+    expect(registrarForaDoFiltro({ campanha: "Outra", campanhaId: null, agente: "Arielle" }, regra)).toBe(false);
+    expect(registrarForaDoFiltro({ campanha: "MANUAL", campanhaId: null, agente: "Arielle" }, null)).toBe(false);
+    expect(regraDeRegistroDoFieldMap({ registrar_ligacoes: {} })).toBeNull();
   });
 });

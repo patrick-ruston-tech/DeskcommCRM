@@ -849,6 +849,28 @@ export const createWebhookSourceSchema = z.object({
       /** Fonte "3C": só estas campanhas (id ou nome) movem ou criam tarefa. */
       campanhas: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
       /**
+       * Fonte "3C" (fork 8004): a etapa deste funil para cada categoria de
+       * tabulação, por NOME. Sobrepõe o padrão categoria a categoria; `null`
+       * = não move nessa categoria. Ex.: `{ "nao_atendeu": "Em contato" }`.
+       */
+      /**
+       * Fonte "3C" (fork 8004): ligações FORA do filtro de campanha que ainda
+       * assim ficam registradas no negócio (sem mover etapa nem criar tarefa):
+       * campanha na lista E agente na lista. Ex.: a SDR discando pela "MANUAL".
+       */
+      registrar_ligacoes: z
+        .object({
+          campanhas: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+          agentes: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+        })
+        .optional(),
+      etapas: z
+        .record(
+          z.enum(["visita_agendada", "retorno", "em_atendimento", "sem_interesse", "nao_atendeu", "numero_invalido", "nao_mapeada"]),
+          z.string().trim().min(1).max(120).nullable(),
+        )
+        .optional(),
+      /**
        * Fonte do Kommo (fork): só os leads destes funis do Kommo entram. O
        * webhook da Central de integrações do Kommo é da CONTA inteira; sem este
        * filtro, todo lead de todo funil viraria card. Vazio ou ausente = sem filtro.
