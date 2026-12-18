@@ -67,8 +67,15 @@ export async function marcarConversaComMensagem(
   const preservarNaoLidas = args.direction === "outbound" && args.contaComoLeitura === false;
   // Lido ANTES do carimbo, sem trava: travar a conversa aqui inverteria a ordem
   // única de locks (contato → conversa, 0681). A devolução abaixo só escreve se
-  // o carimbo deixou 0 — se um inbound chegou no meio, o contador já não é 0 e
-  // a conversa segue não lida de qualquer jeito.
+  // o contador ainda está em 0 (ninguém escreveu depois do carimbo).
+  //
+  // ⚠️ Não é atômico. Janela de milissegundos entre a leitura e a devolução:
+  //   - inbound ANTES do RPC: o RPC o zera junto e a devolução grava o valor
+  //     lido (N, não N+1); se N era 0, a mensagem fica como lida — o
+  //     comportamento de antes desta opção;
+  //   - leitura humana entre o RPC e a devolução: a devolução a desfaz.
+  // O conserto completo é a flag DENTRO de `fn_mark_conversation_message`
+  // (mesmo UPDATE, mesma trava) — exige migration; ficou para depois.
   let naoLidasAntes = 0;
   if (preservarNaoLidas) {
     try {
