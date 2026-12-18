@@ -667,9 +667,13 @@ describe("canal oficial direto — admin obrigatório e recusa legível da plata
     expect(j.error.message).not.toMatch(/internal_error|502/);
     // O motivo da plataforma chega preservado, em `details` (diagnóstico, não interface).
     expect(j.error.details).toMatchObject({ codigo: "100", motivo: MOTIVO });
-    // Recusa não sincroniza nem audita: nada foi gravado.
+    // Recusa não sincroniza nem grava `template.created`; o que se audita é a
+    // RECUSA, para diagnóstico.
     expect(h.sync).not.toHaveBeenCalled();
-    expect(h.audit).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledTimes(1);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "template.rejected_by_platform" }),
+    );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // ─── CONTROLE: o canal de PARCEIRO segue com o contrato DELE ───────────────
@@ -685,3 +689,110 @@ describe("canal oficial direto — admin obrigatório e recusa legível da plata
   });
 });
 
+describe("canal oficial direto — modelo em análise e recusa REAL da Meta", () => {
+  const NOVOS = [{ type: "BODY", text: "Oi {{1}}", example: { body_text: [["Ana"]] } }];
+
+  it("⭐ editar modelo PENDING é 409 com a frase certa, e a Meta NÃO é chamada", async () => {
+    for (const status of ["PENDING", "IN_APPEAL"]) {
+      h.espelho = [{ ...LINHA_OFICIAL, status }];
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const res = await post({ acao: "editar", ...ALVO, components: NOVOS });
+      expect(res.status, status).toBe(409);
+      const j = (await res.json()) as { error: { message: string; details: { motivo: string } } };
+      expect(j.error.message).toBe(
+        "A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.",
+      );
+      expect(j.error.details.motivo).toBe("modelo_em_analise");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(h.sync).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("editar modelo APPROVED/REJECTED/PAUSED segue o caminho normal", async () => {
+    for (const status of ["APPROVED", "REJECTED", "PAUSED"]) {
+      h.espelho = [{ ...LINHA_OFICIAL, status }];
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(fetchOk({ data: [{ id: "777", name: "boas_vindas", language: "pt_BR" }] }))
+        .mockResolvedValueOnce(fetchOk({ success: true, id: "777" }));
+      const res = await post({ acao: "editar", ...ALVO, components: NOVOS });
+      expect(res.status, status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("apagar modelo PENDING NÃO é barrado pela trava de edição", async () => {
+    h.espelho = [{ ...LINHA_OFICIAL, status: "PENDING" }];
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(fetchOk({ data: [{ id: "777", name: "boas_vindas", language: "pt_BR" }] }))
+      .mockResolvedValueOnce(fetchOk({ success: true }));
+    const res = await post({ acao: "apagar", ...ALVO, confirmado: true });
+    expect(res.status).not.toBe(409);
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  it("⭐ recusa da Meta mostra título, mensagem, code e subcode REAIS e grava no audit", async () => {
+    h.espelho = [{ ...LINHA_OFICIAL, status: "APPROVED" }];
+    const ERRO = {
+      message: "Invalid parameter",
+      type: "OAuthException",
+      code: 100,
+      error_subcode: 2388023,
+      error_user_title: "Não é possível editar o modelo de mensagem",
+      error_user_msg: "Modelos em análise não podem ser editados.",
+    };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(fetchOk({ data: [{ id: "777", name: "boas_vindas", language: "pt_BR" }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: ERRO }), { status: 400 }));
+
+    const res = await post({ acao: "editar", ...ALVO, components: NOVOS });
+
+    expect(res.status).toBe(422);
+    const j = (await res.json()) as { error: { message: string; details: Record<string, unknown> } };
+    expect(j.error.message).toBe(
+      "A Meta recusou o modelo: Não é possível editar o modelo de mensagem: Modelos em análise não podem ser editados. (code 100, subcode 2388023)",
+    );
+    expect(j.error.message).not.toContain("Confira nome, categoria");
+    expect(j.error.details).toMatchObject({
+      codigo: "100",
+      subcodigo: "2388023",
+      titulo: ERRO.error_user_title,
+      mensagem: ERRO.error_user_msg,
+      motivo: "Invalid parameter",
+    });
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "template.rejected_by_platform",
+        organizationId: "org-da-sessao",
+        actorUserId: "u-1",
+        metadata: expect.objectContaining({
+          acao: "editar",
+          name: "boas_vindas",
+          language: "pt_BR",
+          codigo: "100",
+          subcodigo: "2388023",
+          titulo: ERRO.error_user_title,
+          mensagem: ERRO.error_user_msg,
+        }),
+      }),
+    );
+    expect(h.audit).not.toHaveBeenCalledWith(expect.objectContaining({ action: "template.updated" }));
+  });
+
+  it("recusa SEM texto para o usuário cai na frase genérica, mas com code/subcode", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100, error_subcode: 33 } }), {
+          status: 400,
+        }),
+    );
+    const res = await post({ acao: "criar", ...ALVO, category: "UTILITY", components: CORPO });
+    expect(res.status).toBe(422);
+    const j = (await res.json()) as { error: { message: string } };
+    expect(j.error.message).toContain("A plataforma recusou o modelo.");
+    expect(j.error.message).toContain("(code 100, subcode 33)");
+  });
+});
