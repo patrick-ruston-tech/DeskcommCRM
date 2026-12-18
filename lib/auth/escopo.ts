@@ -20,8 +20,19 @@
  * pelo client da sessão (RLS) ou filtra pelo próprio usuário.
  */
 
+import { createHmac, timingSafeEqual } from "node:crypto";
+
 /** Header que o proxy carimba com o método HTTP (o `x-pathname` já existe). */
 export const CABECALHO_DO_METODO = "x-metodo-da-requisicao";
+
+/**
+ * Header com a ASSINATURA do proxy sobre `caminho + método`. O proxy sobrescreve
+ * `x-pathname` e o método — mas só nos caminhos do seu `matcher`, que pula os
+ * terminados em `.js`, `.png`, `.css`... Numa rota com segmento livre no fim
+ * (`/api/v1/x/<id>.js`), os dois cabeçalhos chegariam como o cliente mandou.
+ * Sem o carimbo, a segunda trava do app dependeria de cabeçalho forjável.
+ */
+export const CABECALHO_DO_CARIMBO = "x-carimbo-do-escopo";
 
 /** Onde o vínculo restrito cai quando pede uma tela fora da lista. */
 export const PAGINA_DO_ESCOPO = "/app/agenda";
@@ -46,6 +57,28 @@ export function normalizarEscopo(valor: unknown): EscopoDoVinculo | null {
     ? v.funis.filter((f): f is string => typeof f === "string" && UUID.test(f))
     : [];
   return { tipo: "agenda", funis };
+}
+
+/** HMAC de `caminho 
+ método` com o segredo interno da instalação. */
+export function carimboDoEscopo(segredo: string, caminho: string, metodo: string): string {
+  return createHmac("sha256", `escopo-8010:${segredo}`)
+    .update(`${caminho}
+${(metodo || "GET").toUpperCase()}`)
+    .digest("hex");
+}
+
+/** O carimbo recebido confere com caminho + método? Sem segredo, nunca. */
+export function carimboConfere(
+  segredo: string,
+  caminho: string,
+  metodo: string,
+  recebido: string | null | undefined,
+): boolean {
+  if (!segredo || !recebido) return false;
+  const esperado = Buffer.from(carimboDoEscopo(segredo, caminho, metodo));
+  const veio = Buffer.from(recebido);
+  return esperado.length === veio.length && timingSafeEqual(esperado, veio);
 }
 
 /** Telas liberadas (GET e as requisições de RSC da própria tela). */
@@ -101,6 +134,18 @@ export function caminhoLiberadoAoEscopo(
   return PAGINAS.some((p) => p.test(pathname)) ? "pagina" : null;
 }
 
+/**
+ * Server Action (POST com `next-action`) disparada de uma TELA liberada passa
+ * pelo proxy: sair do sistema, salvar o perfil, a senha e o MFA moram nessas
+ * telas. É seguro porque `loadAuthUser` esconde o vínculo restrito de TODA
+ * action — a action roda como se a pessoa não tivesse aquela organização, e a
+ * RLS corta o resto.
+ */
+export function acaoEmTelaLiberada(pathname: string, metodo: string, temNextAction: boolean): boolean {
+  if (!temNextAction || (metodo || "").toUpperCase() !== "POST") return false;
+  return PAGINAS.some((p) => p.test(pathname));
+}
+
 /** Caminhos que o escopo governa (o resto passa: login, auth, páginas públicas). */
 export function caminhoGovernadoPeloEscopo(pathname: string): boolean {
   return (
@@ -126,7 +171,13 @@ export async function requisicaoEnxergaOEscopo(): Promise<boolean> {
     if (h.get("next-action")) return false;
     const caminho = h.get("x-pathname");
     if (!caminho) return false;
-    return caminhoLiberadoAoEscopo(caminho, h.get(CABECALHO_DO_METODO) ?? "GET") !== null;
+    const metodo = h.get(CABECALHO_DO_METODO) ?? "";
+    // Sem o carimbo do proxy, o caminho pode ter vindo do cliente: nega.
+    const { env } = await import("@/lib/env");
+    if (!carimboConfere(env.INTERNAL_SECRET, caminho, metodo, h.get(CABECALHO_DO_CARIMBO))) {
+      return false;
+    }
+    return caminhoLiberadoAoEscopo(caminho, metodo) !== null;
   } catch {
     return false;
   }
