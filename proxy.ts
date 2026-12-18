@@ -13,11 +13,14 @@ import { marcaDaSaida } from "@/lib/branding/saida";
 import { validarIdentidade } from "@/lib/supabase/identidade-validada";
 import { CABECALHO_SEM_CSS, PARAMETRO_SEM_CSS } from "@/lib/branding/sem-css-personalizado";
 import {
+  CABECALHO_DO_CARIMBO,
   CABECALHO_DO_METODO,
   CODIGO_ESCOPO_RESTRITO,
   PAGINA_DO_ESCOPO,
   caminhoGovernadoPeloEscopo,
+  acaoEmTelaLiberada,
   caminhoLiberadoAoEscopo,
+  carimboDoEscopo,
 } from "@/lib/auth/escopo";
 import {
   verifyImpersonateCookieEdge,
@@ -43,6 +46,12 @@ export async function proxy(request: NextRequest) {
   // Migration 8010: o método vai junto do caminho para a régua do vínculo só
   // agenda (`lib/auth/escopo.ts`). SOBRESCRITO aqui: o cliente não o forja.
   request.headers.set(CABECALHO_DO_METODO, request.method);
+  // E assinado: só o proxy conhece o segredo, então caminho e método que não
+  // passaram por aqui (fora do `matcher`) não liberam o vínculo restrito.
+  request.headers.set(
+    CABECALHO_DO_CARIMBO,
+    carimboDoEscopo(env.INTERNAL_SECRET, request.nextUrl.pathname, request.method),
+  );
   // O id da requisição (#3971): o que veio do navegador, se for um UUID, ou um
   // novo. Mesma regra: antes do `next`, para chegar a quem lê `x-request-id`
   // (Server Actions, `requestIdOf(req)`) e daí ao audit log.
@@ -280,9 +289,10 @@ async function portaoDoEscopo(
   const orgDoCookie = request.cookies.get("active_org")?.value ?? null;
   if (!(await sessaoRestrita(supabase, userId, orgDoCookie))) return null;
   const { pathname } = request.nextUrl;
-  if (caminhoLiberadoAoEscopo(pathname, request.method)) {
-    // Server Action em tela liberada passa: `loadAuthUser` esconde o vínculo
-    // restrito de toda action (`requisicaoEnxergaOEscopo`).
+  if (caminhoLiberadoAoEscopo(pathname, request.method)) return null;
+  // Server Action em tela liberada (sair, perfil, senha, MFA) passa:
+  // `loadAuthUser` esconde o vínculo restrito de toda action.
+  if (acaoEmTelaLiberada(pathname, request.method, request.headers.has("next-action"))) {
     return null;
   }
   if (pathname.startsWith("/api/")) {
@@ -293,7 +303,7 @@ async function portaoDoEscopo(
       { status: 403, headers: { "content-type": "application/json", "x-request-id": requestId } },
     );
   }
-  // Server Action (POST com `next-action`) em tela fora da lista também cai aqui.
+  // Server Action em tela fora da lista também cai aqui.
   return NextResponse.redirect(new URL(PAGINA_DO_ESCOPO, request.url), 303);
 }
 
