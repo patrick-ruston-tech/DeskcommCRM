@@ -260,6 +260,59 @@ async function enviarParaUsuario(
   return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "ok", detail: `sent:${sent}` };
 }
 
+/**
+ * `lead.created` — o lead que CHEGOU (formulário, webhook, API, IA) e nasceu
+ * SEM DONO avisa quem vende: os membros ativos de papel `agent`. Sem isto o
+ * lead sem dono não ia a celular nenhum — a vendedora só o via abrindo o funil.
+ *
+ *   - Lead com dono: pula. O dono já recebe "Lead atribuído a você" pelo
+ *     `lead.assigned` do mesmo nascimento; avisar de novo seria o mesmo aviso
+ *     duas vezes.
+ *   - Lead criado por uma PESSOA (`metadata.actor_type = 'user'`): pula. Quem
+ *     criou já sabe, e a importação de planilha (milhares de leads de uma vez)
+ *     é criada por pessoa — não pode virar milhares de pushes.
+ *   - Sem `agent` ativo na organização: pula (`sem_vendedor`). A gestão já tem
+ *     o funil e a Central; o aviso aqui é para quem atende.
+ *
+ * O tipo é `lead_assigned`: quem calou "lead atribuído" no aparelho cala
+ * também este — é a mesma família de aviso, e a tela não ganha opção nova.
+ */
+async function handleLeadNovo(row: EventRow): Promise<HandlerResult> {
+  const leadId = typeof row.entity_id === "string" ? row.entity_id : null;
+  if (!leadId) return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "sem_lead" };
+  if (row.metadata?.actor_type === "user") {
+    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "criado_por_pessoa" };
+  }
+  const lead = await leadBits(row.organization_id, leadId);
+  if (lead.ownerUserId) {
+    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "dono_avisado_pelo_assigned" };
+  }
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("user_organizations")
+    .select("user_id")
+    .eq("organization_id", row.organization_id)
+    .eq("role", "agent")
+    .is("revoked_at", null);
+  if (error) throw new Error(`Não foi possível ler os vendedores: ${error.message}`);
+  const vendedores = [...new Set(((data ?? []) as Array<{ user_id: string }>).map((m) => m.user_id))];
+  if (vendedores.length === 0) {
+    return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "skipped", detail: "sem_vendedor" };
+  }
+  const { idioma } = await organizacaoDoPush(admin, row.organization_id);
+  const { sent } = await enviarPushDaOrg(row.organization_id, {
+    title: traduzir("Novo lead", idioma),
+    body: truncar(lead.title),
+    corpoSemPrevia: truncar(lead.title),
+    // Tag própria, fora de `PREFIXOS_COM_AVISO_LOCAL` do service worker: a
+    // página não mostra este aviso sozinha, então ele toca mesmo com o app aberto.
+    tag: `lead-new:${leadId}`,
+    href: hrefDoLead(lead.pipelineId),
+    tipo: "lead_assigned",
+  }, { soUsuarios: vendedores });
+  return { consumer_key: WEB_PUSH_INBOUND_KEY, status: "ok", detail: `sent:${sent};vendedores:${vendedores.length}` };
+}
+
 export const webPushInboundHandler: EventHandler = {
   key: WEB_PUSH_INBOUND_KEY,
   naOrgParada: "pula",
@@ -272,6 +325,8 @@ export const webPushInboundHandler: EventHandler = {
     "user.mentioned",
     // Os avisos que pedem gente (migration 0442) — ver `./push-dos-avisos.ts`.
     "central.aviso_criado",
+    // Lead que CHEGOU sozinho e ficou sem dono — ver `handleLeadNovo`.
+    "lead.created",
   ],
   async handle(row): Promise<HandlerResult> {
     if (!vapidPronto()) {
@@ -280,6 +335,7 @@ export const webPushInboundHandler: EventHandler = {
     if (row.event_type === "message.received") return handleInbound(row);
     if (row.event_type === "message.group_received") return handleGroupInbound(row);
     if (row.event_type === "central.aviso_criado") return handleAvisoQuePedeGente(row);
+    if (row.event_type === "lead.created") return handleLeadNovo(row);
 
     // Os títulos saem no idioma da ORGANIZAÇÃO: ninguém está logado quando o
     // push sai. O fuso diz onde começa o "hoje" da soma dos ganhos.
