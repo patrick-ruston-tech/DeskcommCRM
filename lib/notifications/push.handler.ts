@@ -120,7 +120,7 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
   // Conversa nova que a IA calaria: a página (rota `aviso-de-mensagem`) não
   // avisa, então a tag sai do prefixo `msg` — o service worker só cala com o
   // app à vista as tags que a página também mostra (`PREFIXOS_COM_AVISO_LOCAL`).
-  const conversaNova = destino.tipo !== "ninguem" && destino.iaCalaria === true;
+  const conversaNova = destino.iaCalaria === true;
   const payload = conversaNova ? { ...montado, tag: `msg-new:${conversationId}` } : montado;
   // Quem DEVE ser avisado (`destino`) nunca alarga quem PODE ver: nome e prévia
   // só saem para quem a RLS de `conversations` deixaria abrir a conversa.
