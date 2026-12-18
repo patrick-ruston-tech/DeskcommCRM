@@ -9,7 +9,7 @@
  *
  * A API4COM só responde ao POST /calls quando a chamada conecta (até ~45 s):
  * a rota cria a linha em `voice_calls` (`starting`), dispara a discagem em
- * segundo plano e devolve 202 com o id. A tela acompanha por
+ * segundo plano e devolve 201 com o id. A tela acompanha por
  * `GET /api/v1/telefonia/ligacoes/<id>`.
  *
  * Travas: agent+; sem acompanhamento somente leitura; contato bloqueado não
@@ -225,6 +225,6 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   return ok(
     { voice_call_id: id, status: "starting", ramal, destino: telefoneMascarado(destino), lead_id: leadId },
-    { requestId, status: 202 },
+    { requestId, status: 201 },
   );
 }
