@@ -64,6 +64,7 @@ import {
   variaveisDoModeloSchema,
   type VariaveisDoModelo,
 } from '@/lib/channels/meta/variaveis-do-fluxo';
+import { renovarEspelhoDosModelos, type RenovarEspelhoDosModelos } from '@/lib/channels/meta/renovar-espelho';
 import { nomeDoContato } from '@/lib/contacts/rotulo-do-contato';
 import { camadaLigada, lerCamadasDaOrg } from '../guardrails/camadas-da-org';
 import { classifyPromise } from '../guardrails/promise/semantic';
@@ -230,6 +231,11 @@ export type FollowupFlowTurnResult =
  * nunca um turno "concluído" que a ponte nunca soube que aconteceu.
  */
 export interface FollowupTurnDeps extends InboundTurnDeps {
+  /**
+   * Ressincroniza o espelho dos modelos da conexão quando o link da mídia do
+   * cabeçalho venceu. Injetável para o teste; o padrão é `renovarEspelhoDosModelos`.
+   */
+  renovarEspelhoDosModelos?: RenovarEspelhoDosModelos;
   completeFollowupTurn?: (
     pool: pg.Pool,
     input: { organizationId: string; enrollmentId: string; nodeId: string; jobId?: string; jobClaim?:JobClaim; result: FollowupFlowTurnResult },
@@ -998,6 +1004,10 @@ async function runFlowDrivenTurn(
         return;
       }
     }
+    const ambienteDoModelo: AmbienteDoModelo = {
+      agora: clock(),
+      renovar: deps.renovarEspelhoDosModelos ?? renovarEspelhoDosModelos,
+    };
     let passo = await resolveFlowSendBody(
       pool,
       target.tenantId,
@@ -1005,6 +1015,7 @@ async function runFlowDrivenTurn(
       target.leadId,
       input,
       deps.assinadorDeMidiaDaResposta ?? assinadorDoStorage,
+      ambienteDoModelo,
     );
     // O PLANO B DA MENSAGEM POR IA. Com a janela de 24 h fechada, o canal recusa
     // qualquer texto livre — o da IA inclusive —, e o passo terminava sem mandar
@@ -1021,7 +1032,7 @@ async function runFlowDrivenTurn(
       passo = await resolveModeloAprovado(pool, target.tenantId, target.channelSessionId, input.fallbackTemplateId, {
         contactId: target.leadId,
         variaveis: undefined,
-      });
+      }, ambienteDoModelo);
     }
     // #4835 — O GANHO, MEDIDO: cada linha destas é um modelo pago que não saiu.
     const registrarModeloDispensado = (motivo: 'texto_livre' | 'dispensar' | 'janela_aberta'): Promise<void> =>
@@ -1546,6 +1557,7 @@ async function resolveFlowSendBody(
    * teste poder provar o payload sem tocar em ambiente.
    */
   assinarMidiaDaResposta: AssinadorDeMidiaDaResposta = assinadorDoStorage,
+  ambiente: AmbienteDoModelo = { agora: new Date(), renovar: renovarEspelhoDosModelos },
 ): Promise<PassoSemIa | null> {
   // O `fixed_body` já chega renderizado do enfileiramento (`lib/followup/engine.ts`),
   // ou é a confirmação, que é dado do contato. Renderizar de novo leria o que veio
@@ -1637,7 +1649,7 @@ async function resolveFlowSendBody(
   const aprovado = await resolveModeloAprovado(pool, tenantId, channelSessionId, input.templateId, {
     contactId,
     variaveis: input.templateValues,
-  });
+  }, ambiente);
   if (aprovado === null) {
     throw new Error('followup_turn sem modelo de mensagem — o template_id do passo não existe nesta organização');
   }
@@ -1659,12 +1671,16 @@ async function resolveFlowSendBody(
  * um parâmetro em branco ao cliente seria pior. E a recusa é AQUI, e não no
  * envio: lá ela viraria envio falho e re-tentativa por algo que tempo não conserta.
  */
+/** O relógio do turno e a renovação do espelho, para o modelo aprovado. */
+type AmbienteDoModelo = { agora: Date; renovar: RenovarEspelhoDosModelos };
+
 async function resolveModeloAprovado(
   pool: pg.Pool,
   tenantId: string,
   channelSessionId: string,
   metaTemplateId: string,
   alvoDasVariaveis: { contactId: string; variaveis: VariaveisDoModelo | undefined },
+  ambiente: AmbienteDoModelo,
 ): Promise<PassoSemIa | null> {
   const { rows } = await pool.query<{ name: string; language: string }>(
     `select name, language from meta_templates where organization_id = $1 and id = $2 limit 1`,
@@ -1672,16 +1688,32 @@ async function resolveModeloAprovado(
   );
   const alvo = rows[0];
   if (alvo === undefined) return null;
-  const linha = await definicaoNaConexao<{
-    components: unknown;
-    parameter_format: string;
-    status: string;
-    category: string | null;
-  }>(
-    pool,
-    ['components', 'parameter_format', 'status', 'category'],
-    { organizationId: tenantId, name: alvo.name, language: alvo.language, channelSessionId },
-  );
+  const lerDefinicao = () =>
+    definicaoNaConexao<{
+      components: unknown;
+      parameter_format: string;
+      status: string;
+      category: string | null;
+    }>(
+      pool,
+      ['components', 'parameter_format', 'status', 'category'],
+      { organizationId: tenantId, name: alvo.name, language: alvo.language, channelSessionId },
+    );
+  let linha = await lerDefinicao();
+  // O cabeçalho de mídia sai com a mídia do PRÓPRIO modelo aprovado (o link de
+  // exemplo que o espelho desta conexão guarda). Link vencido: ressincroniza a
+  // conta UMA vez e lê de novo, antes de qualquer outra regra, porque a linha
+  // relida é a que vale para status, contrato e corpo.
+  let midiaDoCabecalho = linha === null ? null : midiaDoCabecalhoDoModelo(linha.components, ambiente.agora);
+  if (
+    midiaDoCabecalho !== null &&
+    'motivo' in midiaDoCabecalho &&
+    midiaDoCabecalho.renovavel &&
+    (await ambiente.renovar({ organizationId: tenantId, channelSessionId }))
+  ) {
+    linha = await lerDefinicao();
+    midiaDoCabecalho = linha === null ? null : midiaDoCabecalhoDoModelo(linha.components, ambiente.agora);
+  }
   if (linha === null) {
     return { tipo: 'recusado', motivo: `O modelo "${alvo.name}" não existe no número desta conversa.` };
   }
@@ -1701,14 +1733,7 @@ async function resolveModeloAprovado(
   let values: Record<string, string> = {};
   if (contrato.slots.length > 0) {
     const dados = await dadosParaVariaveis(pool, tenantId, alvoDasVariaveis.contactId);
-    // O cabeçalho de mídia sai com a mídia do PRÓPRIO modelo aprovado (o link
-    // de exemplo que o espelho desta conexão guarda) — ver `midiaDoCabecalhoDoModelo`.
-    const resolucao = resolverVariaveisDoModelo(
-      contrato,
-      alvoDasVariaveis.variaveis,
-      dados,
-      midiaDoCabecalhoDoModelo(linha.components, new Date()),
-    );
+    const resolucao = resolverVariaveisDoModelo(contrato, alvoDasVariaveis.variaveis, dados, midiaDoCabecalho);
     if (!resolucao.ok) {
       return {
         tipo: 'recusado',

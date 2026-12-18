@@ -32,9 +32,12 @@
  * `example.header_handle`. É esse arquivo que o fluxo manda
  * (`midiaDoCabecalhoDoModelo`): a régua usa o D3 com foto já aprovado, sem um
  * campo novo no passo. O link vem da CDN da plataforma e é assinado, com prazo
- * no parâmetro `oe`. Link vencido ou ausente RECUSA o passo com o motivo, nunca
- * sai pela metade. Ver o modelo na tela do canal ressincroniza o espelho e
- * renova o link.
+ * no parâmetro `oe` (cerca de 30 dias). Link de storage assinado traz o prazo no
+ * `exp` do `token`. Link vencido ou ausente RECUSA o passo com o motivo, nunca
+ * sai pela metade. Quando a recusa é `renovavel`, o worker ressincroniza o
+ * espelho da conta (`renovarEspelhoDosModelos`), que traz um link novo, e lê de
+ * novo; só se nem assim houver link o passo é pulado. O botão "Sincronizar com a
+ * Meta" na tela de modelos do canal faz a mesma renovação à mão.
  *
  * Puro e sem I/O: o editor, o motor e o worker importam daqui.
  */
@@ -100,12 +103,35 @@ export function slotDeMidiaDoCabecalho(slot: ParamSlot): boolean {
 /** Folga antes do vencimento: o envio sai na fila, minutos depois de resolvido. */
 const FOLGA_DO_LINK_MS = 15 * 60_000;
 
-export type MidiaDoCabecalho = { link: string } | { motivo: string };
+export type MidiaDoCabecalho =
+  | { link: string }
+  /**
+   * `renovavel`: ressincronizar o espelho pode trazer um link válido (o da CDN
+   * da plataforma venceu, ou o espelho não guardou o link). `false` quando nem a
+   * plataforma resolve (link que não é https, ou link do nosso storage vencido).
+   */
+  | { motivo: string; renovavel: boolean };
+
+/** `exp` (segundos) do JWT do parâmetro `token` de um link assinado de storage, ou `null`. */
+function expiracaoDoToken(url: URL): number | null {
+  const token = url.searchParams.get("token");
+  const meio = token?.split(".")[1];
+  if (!meio) return null;
+  try {
+    const carga = JSON.parse(atob(meio.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: unknown };
+    return typeof carga.exp === "number" && Number.isFinite(carga.exp) ? carga.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+const dia = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /**
  * A mídia de exemplo do cabeçalho do modelo, pronta para ir como `link`.
  * `null` = o modelo não tem cabeçalho de mídia. Lê só o `components` do espelho;
- * não busca nada na rede.
+ * não busca nada na rede. O link sai EXATAMENTE como o espelho guarda: a
+ * assinatura da CDN cobre a query, e reserializar poderia alterá-la.
  */
 export function midiaDoCabecalhoDoModelo(components: unknown, agora: Date): MidiaDoCabecalho | null {
   if (!Array.isArray(components)) return null;
@@ -123,23 +149,34 @@ export function midiaDoCabecalhoDoModelo(components: unknown, agora: Date): Midi
   try {
     url = new URL(bruto);
   } catch {
-    return { motivo: "o cabeçalho é mídia e o modelo não guarda o link da mídia de exemplo" };
+    return { motivo: "o cabeçalho é mídia e o modelo não guarda o link da mídia de exemplo", renovavel: true };
   }
   if (url.protocol !== "https:") {
-    return { motivo: "o cabeçalho é mídia e o link de exemplo do modelo não é https" };
+    return { motivo: "o cabeçalho é mídia e o link de exemplo do modelo não é https", renovavel: false };
   }
+  const limite = agora.getTime() + FOLGA_DO_LINK_MS;
   const oe = url.searchParams.get("oe");
   if (oe !== null && /^[0-9a-f]+$/i.test(oe)) {
     const venceEm = parseInt(oe, 16) * 1000;
-    if (venceEm - FOLGA_DO_LINK_MS <= agora.getTime()) {
+    if (venceEm <= limite) {
       return {
         motivo:
-          `o link da mídia do cabeçalho venceu em ${new Date(venceEm).toISOString().slice(0, 10)}; ` +
-          "abra os modelos do canal para o espelho renovar o link",
+          `o link da mídia do cabeçalho venceu em ${dia(venceEm)} e a sincronização com a plataforma não trouxe ` +
+          'um link novo; use "Sincronizar com a Meta" nos modelos do canal',
+        renovavel: true,
       };
     }
+    return { link: bruto };
   }
-  return { link: url.toString() };
+  // Sem `oe`: link assinado do nosso storage (conexão por parceiro) traz o prazo no JWT.
+  const exp = expiracaoDoToken(url);
+  if (exp !== null && exp * 1000 <= limite) {
+    return {
+      motivo: `o link assinado da mídia do cabeçalho venceu em ${dia(exp * 1000)}; envie a mídia do modelo de novo`,
+      renovavel: false,
+    };
+  }
+  return { link: bruto };
 }
 
 /** Variável que um fluxo consegue preencher: texto, no corpo ou no cabeçalho. */
