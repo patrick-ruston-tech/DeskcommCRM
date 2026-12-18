@@ -313,7 +313,8 @@ async function lerPermissoes(
       // escrita nova, ou payload sem a coluna) é "não deve nada" — o passado,
       // inclusive todo convite, continua exatamente como era.
       senha_provisoria: row.senha_provisoria === true,
-      escopo: normalizarEscopo(row.escopo),
+      // Só aparece quando há restrição: o vínculo de sempre fica idêntico.
+      ...(normalizarEscopo(row.escopo) ? { escopo: normalizarEscopo(row.escopo) } : {}),
     };
   });
 
