@@ -400,11 +400,13 @@ describe("carregarDestinatariosDaMensagem — fila, plantão e IA", () => {
       expect(msgs).toContainEqual(["eq", "conversation_id", "conv-1"]);
       expect(msgs).toContainEqual(["neq", "id", "m-1"]);
       expect(msgs).toContainEqual(["lt", "created_at", MSG.criadaEm]);
+      // A janela de 24 h: o cliente que volta depois de 24 h de silêncio também avisa.
+      expect(msgs).toContainEqual(["gte", "created_at", "2026-12-17T19:00:00.000Z"]);
       // De nenhum lado: a resposta a campanha (a empresa falou antes) não é nova.
       expect(msgs.some((f) => f[1] === "direction")).toBe(false);
     });
 
-    it("já houve mensagem antes (campanha, rajada, meio da triagem): ninguém", async () => {
+    it("já houve mensagem nas últimas 24 h (campanha, rajada, meio da triagem): ninguém", async () => {
       const { db } = stub({ ...IA_NO_AR, messages: { data: [{ id: "m-0" }] } });
       expect(
         await carregarDestinatariosDaMensagem(db, "org-1", "conv-1", null, new Date(), { mensagem: MSG }),
