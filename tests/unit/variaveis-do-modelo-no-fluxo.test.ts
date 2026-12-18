@@ -108,7 +108,7 @@ describe("1. resolução das variáveis", () => {
   });
 
   it("mídia do modelo indisponível: o motivo dela é o problema", () => {
-    const r = resolverVariaveisDoModelo(contrato([imagem]), undefined, DADOS, { motivo: "o link venceu" });
+    const r = resolverVariaveisDoModelo(contrato([imagem]), undefined, DADOS, { motivo: "o link venceu", renovavel: true });
     expect(r).toEqual({ ok: false, problemas: ["o link venceu"] });
   });
 
@@ -246,7 +246,28 @@ describe("4. a mídia de exemplo do cabeçalho do modelo", () => {
 
   it("link vencido (ou a 15 min de vencer) recusa com a data", () => {
     const quase = `https://scontent.whatsapp.net/v/foto.jpg?oe=${oe(new Date(AGORA.getTime() + 5 * 60_000))}`;
-    expect(midiaDoCabecalhoDoModelo(comImagem([quase]), AGORA)).toMatchObject({ motivo: expect.stringContaining("venceu") });
+    expect(midiaDoCabecalhoDoModelo(comImagem([quase]), AGORA)).toMatchObject({
+      motivo: expect.stringContaining("venceu"),
+      renovavel: true,
+    });
+  });
+
+  it("o link sai como o espelho guarda, sem reserializar a query assinada", () => {
+    const link = `https://scontent.whatsapp.net/v/foto.jpg?_nc_ht=a%2Eb&oh=x&oe=${oe(new Date("2027-01-17T16:05:56Z"))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([link]), AGORA)).toEqual({ link });
+  });
+
+  it("link assinado do storage (JWT no `token`): vale até o `exp`, depois recusa sem renovação", () => {
+    const jwt = (exp: number) =>
+      `h.${btoa(JSON.stringify({ exp })).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_")}.s`;
+    const link = (exp: Date) =>
+      `https://x.supabase.co/storage/v1/object/sign/m/foto.jpg?token=${jwt(Math.floor(exp.getTime() / 1000))}`;
+    const valido = link(new Date("2027-01-01T00:00:00Z"));
+    expect(midiaDoCabecalhoDoModelo(comImagem([valido]), AGORA)).toEqual({ link: valido });
+    expect(midiaDoCabecalhoDoModelo(comImagem([link(new Date("2026-12-10T00:00:00Z"))]), AGORA)).toEqual({
+      motivo: expect.stringContaining("2026-12-10"),
+      renovavel: false,
+    });
   });
 
   it("sem `oe` vale como está (link que não expira)", () => {
@@ -256,9 +277,13 @@ describe("4. a mídia de exemplo do cabeçalho do modelo", () => {
   });
 
   it("handle da Meta (não é link) ou http recusa", () => {
-    expect(midiaDoCabecalhoDoModelo(comImagem(["4::aW1hZ2U="]), AGORA)).toMatchObject({ motivo: expect.any(String) });
+    expect(midiaDoCabecalhoDoModelo(comImagem(["4::aW1hZ2U="]), AGORA)).toMatchObject({
+      motivo: expect.any(String),
+      renovavel: true,
+    });
     expect(midiaDoCabecalhoDoModelo(comImagem(["http://cdn.exemplo/foto.jpg"]), AGORA)).toMatchObject({
       motivo: expect.stringContaining("https"),
+      renovavel: false,
     });
   });
 

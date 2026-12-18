@@ -113,6 +113,8 @@ interface Cenario {
     cabecalho?: "TEXT" | "LOCATION" | "IMAGE";
     /** O `example.header_handle` do cabeçalho IMAGE (o link que o espelho guarda). */
     midia?: string;
+    /** O link que o espelho passa a guardar DEPOIS da renovação (`renovarEspelhoDosModelos`). */
+    midiaRenovada?: string;
     /** #4835 — texto do FOOTER, se houver */
     rodape?: string;
   };
@@ -129,6 +131,7 @@ interface Cenario {
 }
 
 function fakePool(c: Cenario) {
+  let leiturasDoModelo = 0;
   const query = vi.fn(async (sql: string): Promise<{ rows: Array<Record<string, unknown>> }> => {
     if (sql.includes("d.fechada_em::text")) return { rows: [{ ...boundary, status: "open", demanda_fechada_em: null }] };
     // A ordem importa: a definição da conexão e a janela citam outras tabelas no corpo.
@@ -137,8 +140,10 @@ function fakePool(c: Cenario) {
       const componentes: Array<Record<string, unknown>> = [];
       if (c.modelo.cabecalho === "TEXT") componentes.push({ type: "HEADER", format: "TEXT", text: CABECALHO });
       if (c.modelo.cabecalho === "LOCATION") componentes.push({ type: "HEADER", format: "LOCATION" });
+      leiturasDoModelo += 1;
+      const midia = leiturasDoModelo > 1 && c.modelo.midiaRenovada !== undefined ? c.modelo.midiaRenovada : c.modelo.midia;
       if (c.modelo.cabecalho === "IMAGE") {
-        componentes.push({ type: "HEADER", format: "IMAGE", ...(c.modelo.midia ? { example: { header_handle: [c.modelo.midia] } } : {}) });
+        componentes.push({ type: "HEADER", format: "IMAGE", ...(midia ? { example: { header_handle: [midia] } } : {}) });
       }
       componentes.push({ type: "BODY", text: c.modelo.texto ?? CORPO });
       if (c.modelo.rodape !== undefined) componentes.push({ type: "FOOTER", text: c.modelo.rodape });
@@ -197,8 +202,9 @@ function fakePool(c: Cenario) {
  * `assinador` é o seam do Storage (#5277): em produção o default assina com a
  * service role; aqui o arquivo vira uma URL previsível, sem tocar em ambiente.
  */
-function deps(assinador?: (caminho: string) => Promise<string | null>) {
+function deps(assinador?: (caminho: string) => Promise<string | null>, renovou = false) {
   const send = vi.fn(async (_input: Record<string, unknown>) => ({ ok: true }));
+  const renovarEspelhoDosModelos = vi.fn(async (_alvo: { organizationId: string; channelSessionId: string }) => renovou);
   const completeFollowupTurn = vi.fn(async () => undefined);
   const d = {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -207,9 +213,10 @@ function deps(assinador?: (caminho: string) => Promise<string | null>) {
     knobs: {},
     channel: () => ({ send }),
     completeFollowupTurn,
+    renovarEspelhoDosModelos,
     ...(assinador ? { assinadorDeMidiaDaResposta: assinador } : {}),
   } as never;
-  return { d, send, completeFollowupTurn };
+  return { d, send, completeFollowupTurn, renovarEspelhoDosModelos };
 }
 
 function resultado(completeFollowupTurn: ReturnType<typeof vi.fn>): { kind: string; reason?: string } {
@@ -329,18 +336,48 @@ describe("passo `template` com cabeçalho de IMAGEM", () => {
     expect(send.mock.calls[0]![0].template).toMatchObject({ values: { "header:1": link } });
   });
 
-  it("link da foto vencido: pulado com o motivo, sem chamar o canal", async () => {
-    const { d, completeFollowupTurn } = deps();
+  it("⭐ link da foto vencido: renova o espelho e sai com o link NOVO", async () => {
+    const { d, send, completeFollowupTurn, renovarEspelhoDosModelos } = deps(undefined, true);
+    const novo = FOTO(oeDaqui(30 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({
+        modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(-60_000)), midiaRenovada: novo },
+        ultimoInboundHa: 72,
+      }),
+      { workerId: "w1" },
+    );
+
+    expect(renovarEspelhoDosModelos).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].template).toMatchObject({ values: { "header:1": novo } });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+  });
+
+  it("link da foto vencido e a renovação não trouxe link novo: pulado com o motivo, sem chamar o canal", async () => {
+    const { d, completeFollowupTurn, renovarEspelhoDosModelos } = deps(undefined, false);
     await criarHandler(d)(
       job({ template_id: MODELO_ID }),
       fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(-60_000)) }, ultimoInboundHa: 72 }),
       { workerId: "w1" },
     );
 
+    expect(renovarEspelhoDosModelos).toHaveBeenCalledTimes(1);
     expect(runBeforeSend).not.toHaveBeenCalled();
     const r = resultado(completeFollowupTurn);
     expect(r.kind).toBe("skipped");
     expect(r.reason).toContain("venceu");
+    expect(r.reason).toContain("Sincronizar com a Meta");
+  });
+
+  it("link dentro do prazo: não pede renovação nenhuma", async () => {
+    const { d, renovarEspelhoDosModelos } = deps(undefined, true);
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(10 * 86_400_000)) }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(renovarEspelhoDosModelos).not.toHaveBeenCalled();
   });
 
   it("modelo sem a mídia de exemplo no espelho: pulado com o motivo", async () => {
