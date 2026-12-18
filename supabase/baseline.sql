@@ -32959,7 +32959,8 @@ alter table public.voice_calls
 alter table public.voice_calls drop constraint if exists voice_calls_provider_check;
 alter table public.voice_calls
   add constraint voice_calls_provider_check
-  check (provider = any (array['wacalls', 'sip']));
+  -- 'api4com' e '3c': migration 8004 (série do fork). Vocabulário final AQUI, num bloco só.
+  check (provider = any (array['wacalls', 'sip', 'api4com', '3c']));
 
 alter table public.voice_calls drop constraint if exists voice_calls_handled_by_check;
 alter table public.voice_calls
@@ -98410,10 +98411,7 @@ create trigger trg_telefonia_ramais_set_updated_at
   before update on public.telefonia_ramais
   for each row execute function public.fn_set_updated_at();
 
-alter table public.voice_calls drop constraint if exists voice_calls_provider_check;
-alter table public.voice_calls
-  add constraint voice_calls_provider_check
-  check (provider = any (array['wacalls', 'sip', 'api4com', '3c']));
+-- voice_calls_provider_check com 'api4com' e '3c': no bloco original da 0348 acima (uma constraint, um bloco).
 
 comment on column public.voice_calls.provider is
   'Discrimina a origem da ligação: ''wacalls'' (WhatsApp, #628/#697), ''sip'' (Asterisk/AudioSocket, #677), ''api4com'' (botão Ligar, fork 8004) ou ''3c'' (discador 3C Plus pelo webhook da fonte, fork 8004). Em api4com/3c, wacalls_call_id guarda a chave idempotente prefixada (api4com:<id>, 3c:<id>) e metadata guarda ramal, gravação e causa.';

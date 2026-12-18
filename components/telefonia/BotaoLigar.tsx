@@ -29,9 +29,14 @@ interface Status {
   gravacao: string | null;
 }
 
+// Cache curto: vários botões na tela fazem UMA consulta, e trocar de organização
+// sem recarregar a página não deixa a resposta da anterior valendo por muito tempo.
+const ME_TTL_MS = 30_000;
 let mePromise: Promise<{ pode_ligar: boolean; ramal: string | null }> | null = null;
+let meEm = 0;
 function carregarMe() {
-  if (!mePromise) {
+  if (!mePromise || Date.now() - meEm > ME_TTL_MS) {
+    meEm = Date.now();
     mePromise = fetch("/api/v1/telefonia/me", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => ({ pode_ligar: !!j?.data?.pode_ligar, ramal: j?.data?.ramal ?? null }))

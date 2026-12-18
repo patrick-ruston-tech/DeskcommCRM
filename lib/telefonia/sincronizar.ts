@@ -17,11 +17,27 @@ import { acharCdrDaLigacao, buscarCdrsNaApi4com, cdrEncerrado, resultadoDoCdr, t
 import { carregarConta, type ContaApi4com } from "./conta";
 import { COLUNAS_DA_LIGACAO, encerrarLigacaoApi4com, type LinhaDaLigacao } from "./registrar-ligacao";
 
-/** O CDR começa logo depois do pedido; a janela cobre relógio e fila. */
-const ANTES_S = 300;
-const DEPOIS_S = 1800;
+/**
+ * O filtro é pelo `started_at` do CDR, que nasce segundos depois do pedido: a
+ * janela é curta (relógio e fila) para não varrer a conta compartilhada inteira.
+ */
+const ANTES_S = 120;
+const DEPOIS_S = 600;
 /** Sem CDR depois disso, a ligação é encerrada como "não completou". */
 export const DESISTIR_SEM_CDR_S = 45 * 60;
+/** Teto absoluto: API4COM fora do ar ou CDR que nunca fecha não prendem a linha para sempre. */
+export const DESISTIR_DE_VEZ_S = 6 * 3600;
+
+const SEM_RESULTADO: FinalDaLigacao = {
+  atendida: false,
+  rotulo: "sem resultado (a API4COM não fechou a ligação em 6 h)",
+  fim: "failed",
+  duracaoS: 0,
+  gravacao: null,
+  causa: "SEM_RESULTADO",
+  inicioS: null,
+  fimS: null,
+};
 
 const SEM_REGISTRO: FinalDaLigacao = {
   atendida: false,
@@ -60,12 +76,16 @@ export async function sincronizarLigacao(
     deS: criadaS - ANTES_S,
     ateS: Math.min(agoraS + 60, criadaS + DEPOIS_S),
   });
-  if (cdrs === null) return "indisponivel";
-  const cdr = acharCdrDaLigacao(cdrs, linha.id, linha.organization_id);
+  const cdr = cdrs ? acharCdrDaLigacao(cdrs, linha.id, linha.organization_id) : null;
   if (cdr && cdrEncerrado(cdr)) {
     await encerrarLigacaoApi4com(admin, linha, resultadoDoCdr(cdr), agora);
     return "encerrada";
   }
+  if (agoraS - criadaS > DESISTIR_DE_VEZ_S) {
+    await encerrarLigacaoApi4com(admin, linha, { ...SEM_RESULTADO, fimS: agoraS }, agora);
+    return "encerrada";
+  }
+  if (cdrs === null) return "indisponivel";
   if (!cdr && agoraS - criadaS > DESISTIR_SEM_CDR_S) {
     await encerrarLigacaoApi4com(admin, linha, { ...SEM_REGISTRO, fimS: agoraS }, agora);
     return "encerrada";

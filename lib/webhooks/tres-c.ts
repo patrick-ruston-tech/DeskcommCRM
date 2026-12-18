@@ -19,6 +19,7 @@
  * `call` + `mailing`, ou o nome do evento), nunca um campo solto.
  */
 import { normalizePhoneBR } from "@/lib/channels/phone-variants";
+import { motivoDePerdaSemInteresse } from "@/lib/lgpd/sem-interesse";
 
 export const EVENTO_CONECTOU = "call-was-connected";
 export const EVENTO_HISTORICO = "call-history-was-created";
@@ -365,13 +366,16 @@ export function regraDeRegistroDoFieldMap(fieldMap: unknown): RegraDeRegistro | 
     return l.length > 0 ? l : null;
   };
   const regra = { campanhas: lista(r.campanhas), agentes: lista(r.agentes) };
-  return regra.campanhas || regra.agentes ? regra : null;
+  // A lista de agentes é OBRIGATÓRIA: campanha como "MANUAL" é comum a todos os
+  // clientes da conta 3C, e sem o agente uma ligação de outro cliente para um
+  // número que exista aqui entraria nesta organização.
+  return regra.agentes ? regra : null;
 }
 export function registrarForaDoFiltro(
   lido: Pick<EventoLidoDoTresC, "campanha" | "campanhaId" | "agente">,
   regra: RegraDeRegistro | null | undefined,
 ): boolean {
-  if (!regra) return false;
+  if (!regra || !regra.agentes) return false;
   const tem = (lista: string[] | null, valores: (string | null)[]) =>
     !lista || valores.some((v) => !!v && lista.some((x) => normalizarRotulo(x) === normalizarRotulo(v)));
   return tem(regra.campanhas, [lido.campanhaId, lido.campanha]) && tem(regra.agentes, [lido.agente]);
@@ -415,6 +419,10 @@ export function normalizarRotulo(t: string): string {
  * CONFIRMAR no 3C.
  */
 const REGRAS: ReadonlyArray<readonly [RegExp, CategoriaDaTabulacao]> = [
+  // "Não qualificada" (tabulação de sistema do 3C, id -2) NÃO é "conectou, BANT
+  // incompleto": sem esta regra o "qualificad" do em_atendimento a pegava e
+  // criava a tarefa "Completar o BANT". Fica só registro.
+  [/nao qualificad|desqualificad/, "nao_mapeada"],
   [/^(ni)$|numero (invalido|errado|inexistente|nao existe)|nao existe|telefone (invalido|errado)|engano/, "numero_invalido"],
   [/^(va)$|visita|agend\w* (visita|plantao|loja)/, "visita_agendada"],
   [/^(si)$|sem interesse|nao tem interesse|desinteress|nao quer|ja comprou|tirar da lista|remover da lista|nao ligar/, "sem_interesse"],
@@ -553,3 +561,12 @@ export function tarefaDaCategoria(
 
 /** O motivo de perda gravado no `sem_interesse` (vocabulário canônico do funil). */
 export const MOTIVO_DA_PERDA_DO_TRES_C = "other";
+
+/**
+ * O motivo de perda de uma categoria: no `sem_interesse`, o rótulo de "sem
+ * interesse" do próprio funil (o mesmo helper do fluxo LGPD); sem esse rótulo,
+ * ou nas demais categorias, o canônico "other".
+ */
+export function motivoDaPerdaDoTresC(categoria: CategoriaDaTabulacao, settingsDoFunil: unknown): string {
+  return categoria === "sem_interesse" ? motivoDePerdaSemInteresse(settingsDoFunil) : MOTIVO_DA_PERDA_DO_TRES_C;
+}

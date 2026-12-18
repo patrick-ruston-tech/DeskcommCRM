@@ -6,6 +6,7 @@ import {
   ligacaoAtendida,
   regraDeRegistroDoFieldMap,
   registrarForaDoFiltro,
+  motivoDaPerdaDoTresC,
   categoriaDaTabulacao,
   fonteDoTresC,
   isTresCPayload,
@@ -260,5 +261,29 @@ describe("fork 8004", () => {
     expect(registrarForaDoFiltro({ campanha: "Outra", campanhaId: null, agente: "Arielle" }, regra)).toBe(false);
     expect(registrarForaDoFiltro({ campanha: "MANUAL", campanhaId: null, agente: "Arielle" }, null)).toBe(false);
     expect(regraDeRegistroDoFieldMap({ registrar_ligacoes: {} })).toBeNull();
+    // Sem agentes não há regra: "MANUAL" sozinho pegaria ligação de outro cliente do 3C.
+    expect(regraDeRegistroDoFieldMap({ registrar_ligacoes: { campanhas: ["MANUAL"] } })).toBeNull();
+    expect(registrarForaDoFiltro({ campanha: "MANUAL", campanhaId: null, agente: "Arielle" }, { campanhas: ["MANUAL"], agentes: null })).toBe(false);
+  });
+});
+
+describe("pedido Sem interesse/Perdidos (itens 1 e 4)", () => {
+  const cat = (nome: string) =>
+    categoriaDaTabulacao({ qualificacao: { nome }, statusId: null, causaDoDesligamento: null } as unknown as EventoLidoDoTresC);
+
+  it("'Não qualificada' não cai em em_atendimento (nem cria 'Completar o BANT')", () => {
+    expect(cat("Não qualificada")).toBe("nao_mapeada");
+    expect(cat("NAO QUALIFICADO")).toBe("nao_mapeada");
+    expect(cat("Qualificado")).toBe("em_atendimento");
+  });
+
+  it("motivo da perda do sem_interesse vem do funil; sem rótulo continua 'other'", () => {
+    expect(motivoDaPerdaDoTresC("sem_interesse", null)).toBe("other");
+    expect(motivoDaPerdaDoTresC("sem_interesse", { lost_reasons: ["Preço"] })).toBe("other");
+    expect(
+      motivoDaPerdaDoTresC("sem_interesse", { lost_reasons: [{ label: "Sem interesse", categoria: "Desqualificação" }] }),
+    ).toBe("Sem interesse");
+    expect(motivoDaPerdaDoTresC("sem_interesse", { lost_reasons: ["Não tem interesse"] })).toBe("Não tem interesse");
+    expect(motivoDaPerdaDoTresC("numero_invalido", { lost_reasons: ["Sem interesse"] })).toBe("other");
   });
 });

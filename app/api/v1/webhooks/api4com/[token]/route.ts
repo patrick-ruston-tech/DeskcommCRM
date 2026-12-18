@@ -12,8 +12,11 @@
  * (app, outro sistema) é ignorada com 200.
  *
  * - `channel-answer`: a linha passa a `connected`.
- * - `channel-hangup` (ou evento com fim): encerra com o resultado (claim
- *   idempotente em `encerrarLigacaoApi4com`).
+ * - `channel-hangup` (ou evento com fim): só ACORDA a sincronia. O resultado
+ *   (atendida, duração, gravação) vem do CDR da própria API4COM, nunca do corpo
+ *   deste webhook: o fim pode chegar antes de o CDR ter a gravação, e quem tem a
+ *   URL não consegue gravar um resultado inventado. Se o CDR ainda não fechou,
+ *   a linha segue aberta e a consulta da tela ou a varredura terminam o serviço.
  */
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
@@ -21,9 +24,10 @@ import type { NextRequest } from "next/server";
 import { ok, fail } from "@/lib/api/wrappers";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { cdrEncerrado, metadataDe, resultadoDoCdr } from "@/lib/telefonia/api4com";
+import { cdrEncerrado, metadataDe } from "@/lib/telefonia/api4com";
 import { hashDoTokenDoWebhook } from "@/lib/telefonia/conta";
-import { COLUNAS_DA_LIGACAO, encerrarLigacaoApi4com, type LinhaDaLigacao } from "@/lib/telefonia/registrar-ligacao";
+import { COLUNAS_DA_LIGACAO, type LinhaDaLigacao } from "@/lib/telefonia/registrar-ligacao";
+import { sincronizarLigacao } from "@/lib/telefonia/sincronizar";
 
 export const dynamic = "force-dynamic";
 
@@ -68,8 +72,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   const evento = String(corpo.eventType ?? corpo.event_type ?? "").toLowerCase();
   try {
     if (evento.includes("hangup") || cdrEncerrado(corpo)) {
-      const encerrou = await encerrarLigacaoApi4com(admin, linha, resultadoDoCdr(corpo));
-      return ok({ encerrada: encerrou }, { requestId });
+      const sincronia = await sincronizarLigacao(admin, linha);
+      return ok({ sincronia }, { requestId });
     }
     if (evento.includes("answer")) {
       await admin

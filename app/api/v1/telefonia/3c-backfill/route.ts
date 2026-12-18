@@ -85,6 +85,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     fora_do_filtro_ignoradas: 0,
     sem_id: 0,
     falhas: 0,
+    sem_telefone: 0,
   };
   const naoEncontrados: { quando: string; telefone: string; agente: string | null; motivo: string }[] = [];
   let ultimo: string | null = null;
@@ -140,6 +141,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         const r = await gravarALigacaoDoEvento(admin, orgId, lido, categoria, n, "backfill", requestId);
         if (r === "gravada") conta.fora_do_filtro_registradas++;
         else if (r === "ja_existia") conta.ja_existiam++;
+        else if (r === "sem_telefone") conta.sem_telefone++;
         else conta.falhas++;
         continue;
       }
@@ -165,6 +167,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       const r = await gravarALigacaoDoEvento(admin, orgId, lido, categoria, negocio, "backfill", requestId);
       if (r === "gravada") conta.gravadas++;
       else if (r === "ja_existia") conta.ja_existiam++;
+      else if (r === "sem_telefone") conta.sem_telefone++;
       else conta.falhas++;
     }
     if (maisAlem || linhas.length < PAGINA) break;
