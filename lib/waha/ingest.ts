@@ -924,6 +924,23 @@ async function ingerirMensagemDeGrupo(
       // também tem as menções que o celular escreveu.
       mencoes: mencoesDoGrupo(p),
       rawType: p.type ?? null,
+      // 18/12: o eco de uma fala da IA/automação no grupo não marca como lida.
+      ...(direction === "outbound"
+        ? {
+            ecoDeFalaNaoHumana: async (conversationId: string, messageId: string | null) => {
+              const estado: EstadoDoEco = { institucional: false };
+              const eco = await ehEcoDeEnvioNosso(
+                admin,
+                session.organization_id,
+                conversationId,
+                p,
+                estado,
+                messageId ?? undefined,
+              );
+              return eco && !estado.humano;
+            },
+          }
+        : {}),
     });
   } catch (err) {
     logger.error("waha.ingest: mensagem de grupo não gravada", {

@@ -1387,7 +1387,7 @@ function InboxNoEscopo({
               botaoBuscaRef={botaoBuscaRef}
               onAbrirFicha={abrirFicha}
               fichaAberta={fichaAberta}
-              onMarcarLeitura={marcarLeitura}
+              onMarcarLeitura={podeAgirEmLote ? marcarLeitura : undefined}
               marcandoLeitura={leitura.isPending}
             />
             {buscaAberta && (

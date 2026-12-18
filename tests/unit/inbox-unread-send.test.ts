@@ -175,6 +175,8 @@ describe("sendMessageHandler — unread zera ao responder", () => {
       { conversation_id: CONV, type: "text", body: "oi" } as SendMessageInput,
     );
 
-    expect(capturas.patches.conversations?.at(-1)).not.toHaveProperty("unread_count_for_assignee");
+    const patch = capturas.patches.conversations?.at(-1);
+    expect(patch).toMatchObject({ last_outbound_at: expect.any(String) });
+    expect(patch).not.toHaveProperty("unread_count_for_assignee");
   });
 });
