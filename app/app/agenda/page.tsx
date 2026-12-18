@@ -248,7 +248,11 @@ export default async function AgendaPage() {
   // precisa da ocupação da dona da agenda — antes, a leitura pela sessão
   // escondia a conexão dela dele e a grade desenhava livre o que o motor recusa
   // (#896, item 3).
-  const { donos, erro: erroDosDonos } = await donosDaAgenda(activeOrg.orgId);
+  // Migration 8010: o vínculo só agenda pergunta só a própria ocupação.
+  const { donos, erro: erroDosDonos } = await donosDaAgenda(
+    activeOrg.orgId,
+    user.organizations.find((o) => o.organization_id === activeOrg.orgId)?.escopo ? user.id : undefined,
+  );
   if (erroDosDonos) {
     logger.warn("[agenda.page] donos da agenda não vieram", { erro: erroDosDonos });
   }

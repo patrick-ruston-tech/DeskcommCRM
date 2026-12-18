@@ -346,7 +346,11 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
       organizationId: org.orgId,
       resourceType: resource ?? null,
       requestId,
-      metadata: { required_role: min, effective_role: papelEfetivo ?? null, vinculo_restrito: vinculoRestrito },
+      metadata: {
+        required_role: min,
+        effective_role: papelEfetivo ?? null,
+        ...(vinculoRestrito ? { vinculo_restrito: true } : {}),
+      },
     });
     return {
       ok: false,
@@ -356,5 +360,9 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
     };
   }
 
-  return { ok: true, user, org: { ...org, role: papelEfetivo as Role } };
+  return {
+    ok: true,
+    user,
+    org: { ...org, role: papelEfetivo as Role, ...(vinculoRestrito ? { vinculo_restrito: true as const } : {}) },
+  };
 }

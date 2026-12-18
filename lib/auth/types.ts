@@ -264,6 +264,8 @@ export interface AuthUser {
 
 export interface ActiveOrg {
   interface_settings?: InterfaceSettings;
+  /** Migration 8010: o `requireRole` marca quando aceitou o vínculo só agenda. */
+  vinculo_restrito?: true;
   /** Moeda da organização — o rótulo do valor do negócio sai dela. */
   currency?: string | null;
   /** País da organização (ISO-3166 alpha-2); nulo = Brasil. */
