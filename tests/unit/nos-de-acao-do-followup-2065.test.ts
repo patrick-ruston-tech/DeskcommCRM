@@ -156,7 +156,9 @@ describe("nó mover lead no funil (#2065)", () => {
     expect(c.eventos).toEqual([
       { event_type: "node_advanced", node_id: "n2", payload: { next_node_id: "fim" } },
     ]);
-    expect(c.patches[0]).toMatchObject({ current_node_id: "fim", steps_taken: 1, status: "active" });
+    // Fluxo sem nó de envio avança `dormente`: fora da vaga anti-spam do
+    // contato, para não bloquear a cadência que escreve para ele.
+    expect(c.patches[0]).toMatchObject({ current_node_id: "fim", steps_taken: 1, status: "dormente" });
     expect(resumo.advanced).toBe(1);
   });
 });

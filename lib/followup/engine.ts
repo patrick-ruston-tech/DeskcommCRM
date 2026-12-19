@@ -936,7 +936,11 @@ async function applyResult(
       break;
     case "enqueue_turn": {
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = result.wake_status;
+      // Turno que não envia (classify/plan_timing) em fluxo fora da vaga não
+      // pode acordar em `waiting_reply`/`active`: ocuparia a vaga e o índice
+      // recusaria o patch se a cadência de envio estiver viva no contato.
+      patch.status =
+        foraDaVaga && result.purpose !== "send_message" ? "dormente" : result.wake_status;
       // node.type narrado (union discriminada de FlowNode) — sem cast: dentro
       // do `if`, node.config já é o config do ai_classify de verdade.
       const graceMs =

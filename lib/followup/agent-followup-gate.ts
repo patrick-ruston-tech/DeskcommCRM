@@ -115,7 +115,11 @@ export function exigeAgente(kind: string): kind is GatilhoQueExigeAgente {
  * mostrando os dois fluxos Ativos (Macro, 19/12/2026).
  */
 export function fluxoEnviaMensagem(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boolean {
-  return graph.nodes.some((n) => n.type === "action");
+  // `match_reply` também é conversa com o contato: espera a resposta dele
+  // (`waiting_reply`, que a reatividade acorda no inbound) e no modo
+  // `confirm` até envia a frase de confirmação. Fora da vaga ele perderia
+  // o despertar pelo inbound.
+  return graph.nodes.some((n) => n.type === "action" || n.type === "match_reply");
 }
 
 /** Nó de gatilho do grafo publicado + se o fluxo precisa de um agente de IA. */

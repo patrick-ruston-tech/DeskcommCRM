@@ -251,6 +251,7 @@ describe("aplicaGatilhoDeEtapa — o enrollment que nasce", () => {
         lead_id: NEGOCIO,
         current_node_id: "t1",
         agent_id: AGENT,
+        foraDaVaga: false,
       },
     ]);
   });
