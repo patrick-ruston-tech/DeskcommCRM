@@ -163,7 +163,7 @@ export interface GatilhoEtapaDb {
      */
     next_eval_at?: string;
     agent_id: string | null;
-    /** Fluxo sem nó de envio: nasce fora da vaga anti-spam (ver `fluxoEnviaMensagem`). */
+    /** Fluxo só interno: nasce fora da vaga anti-spam (ver `fluxoOcupaVaga`). */
     foraDaVaga?: boolean;
   }): Promise<{ inserted: boolean; id: string | null; reason?: "stale_origin" | "sem_canal" }>;
   /** A linha de proveniência na timeline do enrollment. */
@@ -334,7 +334,7 @@ export async function aplicaGatilhoDeEtapa(
       // `next_eval_at` NÃO vai: o default do banco decide. Ver o comentário na
       // interface e a migration 0147.
       agent_id: agentId,
-      foraDaVaga: noDeGatilho.enviaMensagem === false,
+      foraDaVaga: noDeGatilho.ocupaVaga === false,
     });
     if (!inserted) {
       if (reason === "stale_origin")

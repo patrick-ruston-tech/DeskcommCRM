@@ -36,7 +36,7 @@ function fakeDb(opts: {
   tags?: string[];
   noDeGatilho?: string | null;
   pedeAgente?: boolean;
-  enviaMensagem?: boolean;
+  ocupaVaga?: boolean;
   jaVivo?: boolean;
   stale?: boolean;
   registro: Registro;
@@ -58,7 +58,7 @@ function fakeDb(opts: {
       return {
         id: opts.noDeGatilho ?? "t1",
         pedeAgente: opts.pedeAgente ?? true,
-        enviaMensagem: opts.enviaMensagem ?? true,
+        ocupaVaga: opts.ocupaVaga ?? true,
       };
     },
     async insereEnrollment(input) {
@@ -214,7 +214,7 @@ describe("aplicaGatilhoDeLead — o enrollment", () => {
         db: fakeDb({
           pointers: [pointerArmado],
           pedeAgente: false,
-          enviaMensagem: false,
+          ocupaVaga: false,
           registro: reg,
         }),
         gateDb: fakeGate([]),
