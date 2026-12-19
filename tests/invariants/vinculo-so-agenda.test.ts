@@ -141,8 +141,15 @@ describe("migration 8010 — o vínculo só agenda no banco", () => {
   });
 
   it("quem tem escopo nulo não muda: o agent vê a organização inteira", () => {
-    expect(contar(AGENTE, "crm_pipelines")).toBe(2);
-    expect(contar(AGENTE, "contacts")).toBe(5);
+    // Por id, não por total: em alguns bancos a org nasce com um funil padrão.
+    expect(contar(AGENTE, "crm_pipelines", `and id in ('${FUNIL_A}', '${FUNIL_B}')`)).toBe(2);
+    expect(
+      contar(
+        AGENTE,
+        "contacts",
+        `and id in ('${CONTATO_DO_NEGOCIO_A}', '${CONTATO_DO_NEGOCIO_B}', '${CONTATO_DO_COMPROMISSO}', '${CONTATO_DO_AGENTE}', '${CONTATO_SOLTO}')`,
+      ),
+    ).toBe(5);
     expect(contar(AGENTE, "calendar_appointments")).toBeGreaterThanOrEqual(1);
   });
 
