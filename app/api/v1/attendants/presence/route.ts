@@ -66,7 +66,7 @@ import type { NextRequest } from "next/server";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth/require-role";
-import { PRESENCA_EXPIRA_SEGUNDOS } from "@/lib/atendimento/presenca";
+import { JANELA_DE_ATIVIDADE_SEGUNDOS, PRESENCA_EXPIRA_SEGUNDOS } from "@/lib/atendimento/presenca";
 import { pausarIaComDonoDoDono } from "@/lib/atendimento/ia-com-dono-ausente";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -86,12 +86,21 @@ const SELECT_COLS = "user_id, last_heartbeat_at, last_activity_at";
  * que a regra "IA com o dono quando o dono sai" lê — `last_heartbeat_at` conta
  * aba esquecida aberta e não serve para dizer que há alguém ali.
  */
-async function lerAtivo(req: NextRequest): Promise<boolean> {
+async function lerAtividade(req: NextRequest): Promise<{ ativo: boolean; ociosoMs: number }> {
   try {
     const corpo = (await req.json()) as unknown;
-    return Boolean(corpo && typeof corpo === "object" && (corpo as { ativo?: unknown }).ativo === true);
+    if (!corpo || typeof corpo !== "object") return { ativo: false, ociosoMs: 0 };
+    const c = corpo as { ativo?: unknown; ocioso_ha_segundos?: unknown };
+    // O carimbo é o instante da ÚLTIMA INTERAÇÃO, não o da batida: sem isso a
+    // ausência começaria até a janela de atividade inteira (5 min) mais tarde.
+    // Limitado à janela — um número maior não faz sentido numa batida ativa.
+    const s =
+      typeof c.ocioso_ha_segundos === "number" && Number.isFinite(c.ocioso_ha_segundos)
+        ? Math.min(JANELA_DE_ATIVIDADE_SEGUNDOS, Math.max(0, Math.floor(c.ocioso_ha_segundos)))
+        : 0;
+    return { ativo: c.ativo === true, ociosoMs: s * 1000 };
   } catch {
-    return false;
+    return { ativo: false, ociosoMs: 0 };
   }
 }
 
@@ -108,7 +117,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   const { user: authUser, org: activeOrg } = authz;
 
   const agora = new Date();
-  const ativo = await lerAtivo(req);
+  const { ativo, ociosoMs } = await lerAtividade(req);
   const supabase = await createClient();
 
   // Ler ANTES para saber se esta é a primeira batida: o `upsert` do PostgREST
@@ -129,7 +138,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         organization_id: activeOrg.orgId,
         user_id: authUser.id,
         last_heartbeat_at: agora.toISOString(),
-        ...(ativo ? { last_activity_at: agora.toISOString() } : {}),
+        ...(ativo ? { last_activity_at: new Date(agora.getTime() - ociosoMs).toISOString() } : {}),
       },
       { onConflict: "organization_id,user_id" },
     )

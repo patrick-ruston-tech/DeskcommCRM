@@ -182,6 +182,15 @@ describe("POST /api/v1/attendants/presence — o emissor do sinal", () => {
     expect(vi.mocked(pausarIaComDonoDoDono)).toHaveBeenCalledWith(expect.anything(), ORG, ANA);
   });
 
+  it("a atividade é carimbada no instante da última interação (ocioso_ha_segundos, até 5 min)", async () => {
+    sessao("agent");
+    const { escritas } = await comSupabase();
+    await chamar({ ativo: true, ocioso_ha_segundos: 120 });
+    const ativ = new Date(String(escritas[0]!.payload.last_activity_at)).getTime();
+    const bat = new Date(String(escritas[0]!.payload.last_heartbeat_at)).getTime();
+    expect(bat - ativ).toBe(120_000);
+  });
+
   it("batida passiva (aba esquecida) NÃO carimba atividade nem pausa a regra", async () => {
     sessao("agent");
     const { escritas } = await comSupabase();

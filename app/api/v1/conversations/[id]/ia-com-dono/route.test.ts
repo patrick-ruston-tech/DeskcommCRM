@@ -184,7 +184,7 @@ describe("ia-com-dono: desligar", () => {
     expect(payload.bot_silenced_until).toBe("infinity");
     // Desligar REMOVE a chave e grava a recusa explícita (8011): a regra de
     // presença não religa o que uma pessoa desligou.
-    expect(payload.metadata).toEqual({ ia_com_dono_recusado_em: expect.any(String) });
+    expect(payload.metadata).toEqual({ ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: expect.anything() } });
   });
 
   it("desligar não exige dono (é o caminho de saída, não de entrada)", async () => {
@@ -194,7 +194,7 @@ describe("ia-com-dono: desligar", () => {
     expect(res.status).toBe(200);
     expect(estado.payload!.metadata).toEqual({
       handoff_tecnico: { chamado: "T-1" },
-      ia_com_dono_recusado_em: expect.any(String),
+      ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: null },
     });
   });
 
@@ -207,7 +207,7 @@ describe("ia-com-dono: desligar", () => {
     );
     const res = await chamar({ ligado: false });
     expect(res.status).toBe(200);
-    expect(estado.payload!.metadata).toEqual({ ia_com_dono_recusado_em: expect.any(String) });
+    expect(estado.payload!.metadata).toEqual({ ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: expect.anything() } });
   });
 });
 

@@ -1,4 +1,5 @@
 "use client";
+import { lerModoAutomatico } from "@/lib/ai/elegibilidade/ia-com-dono";
 import { useState, type RefObject } from "react";
 import { useT } from "@/hooks/i18n/useT";
 import Link from "next/link";
@@ -362,6 +363,10 @@ export function ConversationHeader({
    * valer (a rota devolve 409) e um botão que só leva a erro é pior que nenhum.
    */
   const modoLigado = conversation.metadata?.ai_com_dono === true;
+  // Ligado pela regra de presença (migration 8011): o selo diz que foi a regra,
+  // e que ela está pausada enquanto o dono está online — senão o modo pausado
+  // pareceria "ligado" e desligá-lo à mão gravaria uma recusa sem querer.
+  const modoAutomatico = lerModoAutomatico(conversation.metadata);
   const podeModoIaComDono =
     !encerrada &&
     conversation.assigned_to_user_id !== null &&
@@ -960,7 +965,11 @@ export function ConversationHeader({
         {podeModoIaComDono && modoLigado && motivo === null && (
           <Badge variant="outline" className="h-4 w-fit max-w-full truncate px-1.5 text-[10px]"
             data-testid="badge-ia-com-o-dono">
-            {t("IA com o dono")}
+            {modoAutomatico === null
+              ? t("IA com o dono")
+              : modoAutomatico.pausado
+                ? t("IA com o dono · pausada (você está online)")
+                : t("IA com o dono · automática (dono ausente)")}
           </Badge>
         )}
       </div>

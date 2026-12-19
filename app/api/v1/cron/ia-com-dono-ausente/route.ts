@@ -36,8 +36,8 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { autorizaCron } from "@/lib/auth/cron-auth";
 import {
-  donoAusente,
   lerConfigIaComDonoAusente,
+  motivoDaAusencia,
   regraValeParaUsuario,
   type ConfigIaComDonoAusente,
 } from "@/lib/atendimento/ia-com-dono-ausente";
@@ -82,32 +82,38 @@ async function alvosDaRegra(admin: SupabaseClient): Promise<Alvo[]> {
   }
   if (configs.size === 0) return [];
 
-  // Os donos: os que têm conversa `claimed` com dono humano nessas orgs,
-  // filtrados pela lista da configuração (quando ela existe).
-  const { data: conversas, error: erroConv } = await admin
-    .from("conversations")
-    .select("organization_id, assigned_to_user_id")
-    .in("organization_id", [...configs.keys()])
-    .eq("status", "claimed")
-    .eq("assignee_kind", "user")
-    .not("assigned_to_user_id", "is", null)
-    .limit(5000);
-  if (erroConv) throw new Error(`conversations: ${erroConv.message}`);
+  // Os donos: a lista da configuração, quando existe; senão, quem tem linha de
+  // disponibilidade na org (uma por pessoa — quem nunca abriu a tela não tem
+  // sinal de presença nenhum e não entra). Sem varrer conversas: numa org
+  // grande, uma amostra de conversas deixaria donos de fora, e a limpeza
+  // global tiraria a marca deles a cada rodada.
+  const semLista = [...configs.entries()].filter(([, c]) => c.usuarios === null).map(([org]) => org);
+  const porOrg = new Map<string, Set<string>>();
+  for (const [org, c] of configs) if (c.usuarios !== null) porOrg.set(org, new Set(c.usuarios));
+  if (semLista.length > 0) {
+    const { data: linhas, error: erroDisp } = await admin
+      .from("attendant_availability")
+      .select("organization_id, user_id")
+      .in("organization_id", semLista);
+    if (erroDisp) throw new Error(`attendant_availability: ${erroDisp.message}`);
+    for (const l of (linhas ?? []) as Array<{ organization_id: string; user_id: string }>) {
+      const set = porOrg.get(l.organization_id) ?? new Set<string>();
+      set.add(l.user_id);
+      porOrg.set(l.organization_id, set);
+    }
+  }
 
-  const vistos = new Set<string>();
   const alvos: Alvo[] = [];
-  for (const c of (conversas ?? []) as Array<{ organization_id: string; assigned_to_user_id: string }>) {
-    const chave = `${c.organization_id}:${c.assigned_to_user_id}`;
-    if (vistos.has(chave)) continue;
-    vistos.add(chave);
-    const config = configs.get(c.organization_id);
-    if (!config || !regraValeParaUsuario(config, c.assigned_to_user_id)) continue;
-    alvos.push({ org: c.organization_id, user: c.assigned_to_user_id, minutos: config.minutos });
+  for (const [org, users] of porOrg) {
+    const config = configs.get(org)!;
+    for (const user of users) {
+      if (regraValeParaUsuario(config, user)) alvos.push({ org, user, minutos: config.minutos });
+    }
   }
   return alvos;
 }
 
-async function estaAusente(admin: SupabaseClient, alvo: Alvo, agora: Date): Promise<boolean> {
+async function ausencia(admin: SupabaseClient, alvo: Alvo, agora: Date): Promise<ReturnType<typeof motivoDaAusencia>> {
   const { data: disp, error } = await admin
     .from("attendant_availability")
     .select("is_available, schedule, online_any_time, last_activity_at")
@@ -135,7 +141,7 @@ async function estaAusente(admin: SupabaseClient, alvo: Alvo, agora: Date): Prom
     online_any_time: boolean | null;
     last_activity_at: string | null;
   } | null;
-  return donoAusente(
+  return motivoDaAusencia(
     {
       isAvailable: d?.is_available === true,
       schedule: d?.schedule ?? null,
@@ -148,11 +154,17 @@ async function estaAusente(admin: SupabaseClient, alvo: Alvo, agora: Date): Prom
   );
 }
 
-async function reprocessar(admin: SupabaseClient, alvo: Alvo, requestId: string): Promise<number> {
+async function reprocessar(
+  admin: SupabaseClient,
+  alvo: Alvo,
+  requestId: string,
+  corte: string | null,
+): Promise<number> {
   const { data, error } = await admin.rpc("fn_ia_com_dono_auto_reprocessar", {
     p_org: alvo.org,
     p_user: alvo.user,
     p_limite: LOTE_DE_REPROCESSO,
+    p_corte: corte,
   });
   if (error) throw new Error(`reprocessar: ${error.message}`);
   let n = 0;
@@ -218,12 +230,23 @@ export async function aplicarRegra(
 
   for (const alvo of alvos) {
     try {
-      if (await estaAusente(admin, alvo, agora)) {
+      const motivo = await ausencia(admin, alvo, agora);
+      if (motivo !== null) {
         r.ausentes += 1;
-        const { data, error } = await admin.rpc("fn_ia_com_dono_auto_ligar", { p_org: alvo.org, p_user: alvo.user });
+        // O corte fecha a corrida com a volta do dono: se houve atividade depois
+        // dele (batida ativa ou mensagem manual entre a leitura e o UPDATE), o
+        // banco não liga nem reprocessa. Fora do plantão não há corte — a tela
+        // aberta não muda a jornada.
+        const corte =
+          motivo === "sem_atividade" ? new Date(agora.getTime() - alvo.minutos * 60 * 1000).toISOString() : null;
+        const { data, error } = await admin.rpc("fn_ia_com_dono_auto_ligar", {
+          p_org: alvo.org,
+          p_user: alvo.user,
+          p_corte: corte,
+        });
         if (error) throw new Error(`ligar: ${error.message}`);
         r.ligadas += typeof data === "number" ? data : 0;
-        r.reprocessadas += await reprocessar(admin, alvo, requestId);
+        r.reprocessadas += await reprocessar(admin, alvo, requestId, corte);
       } else {
         const { data, error } = await admin.rpc("fn_ia_com_dono_auto_pausar", { p_org: alvo.org, p_user: alvo.user });
         if (error) throw new Error(`pausar: ${error.message}`);
