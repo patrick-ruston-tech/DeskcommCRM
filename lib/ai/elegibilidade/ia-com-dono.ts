@@ -179,3 +179,46 @@ export function iaComDonoAtiva(metadata: unknown, assignedToUserId?: string | nu
   if (assignedToUserId === undefined) return false;
   return auto.donoUserId !== null && auto.donoUserId === assignedToUserId;
 }
+
+/**
+ * O canal em TESTE (pre_go_live) aceita a IA com o dono AUTOMÁTICA sem a lista
+ * de testadores? (opção "C" da Macro, 18/12)
+ *
+ * A lista de teste é por NÚMERO e libera a IA em qualquer conversa sem dono
+ * humano — inclusive a que reabre sem dono, a transferida e a devolvida. Para
+ * a regra de presença valer num canal ainda fechado ao público sem abrir o
+ * número para tudo isso, a organização liga
+ * `settings.atendimento.ia_com_dono_ausente.libera_canal_em_teste = true`: aí o
+ * modo automático ATIVO (dono ausente, marca do dono atual, sem pausa) conta
+ * como autorização positiva NAQUELA conversa e só nela. Saiu das mãos do dono,
+ * pausou ou a regra desligou: volta a valer só a lista.
+ *
+ * Lido aqui (pura, sem dependência) e não em `lib/atendimento/ia-com-dono-ausente`
+ * porque o gate não pode importar logger nem roteamento.
+ */
+export function regraLiberaCanalEmTeste(orgSettings: unknown): boolean {
+  if (!orgSettings || typeof orgSettings !== "object" || Array.isArray(orgSettings)) return false;
+  const at = (orgSettings as Record<string, unknown>).atendimento;
+  if (!at || typeof at !== "object" || Array.isArray(at)) return false;
+  const c = (at as Record<string, unknown>).ia_com_dono_ausente;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return false;
+  const cfg = c as Record<string, unknown>;
+  return cfg.ativo === true && cfg.libera_canal_em_teste === true;
+}
+
+/** O modo automático está ATIVO nesta conversa (não só ligado à mão)? */
+export function modoAutomaticoAtivo(metadata: unknown, assignedToUserId?: string | null): boolean {
+  return lerModoAutomatico(metadata) !== null && iaComDonoAtiva(metadata, assignedToUserId);
+}
+
+/**
+ * No ENVIO (o sink do pre_go_live, `app/api/v1/messages/_handler.ts`): a marca
+ * automática é do dono atual? A pausa NÃO conta aqui, de propósito — é a mesma
+ * régua do guarda de envio (`iaVetadaNoEnvio`): o turno que já estava saindo
+ * quando o dono voltou termina; turno novo quem barra é o gate.
+ */
+export function modoAutomaticoDoDonoAtual(metadata: unknown, assignedToUserId: string | null | undefined): boolean {
+  if (!lerModoIaComDono(metadata)) return false;
+  const auto = lerModoAutomatico(metadata);
+  return auto !== null && auto.donoUserId !== null && auto.donoUserId === (assignedToUserId ?? null);
+}
