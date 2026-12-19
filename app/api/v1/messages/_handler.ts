@@ -31,7 +31,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ApiError } from "@/lib/api/types";
 import { decidirPreGoLiveDoCanalViaSupabase } from "@/lib/ai/elegibilidade/consulta-pre-go-live";
-import { lerModoAutomatico, lerModoIaComDono } from "@/lib/ai/elegibilidade/ia-com-dono";
+import {
+  lerModoAutomatico,
+  lerModoIaComDono,
+  modoAutomaticoDoDonoAtual,
+  regraLiberaCanalEmTeste,
+} from "@/lib/ai/elegibilidade/ia-com-dono";
 import { pausarIaComDonoDoDono } from "@/lib/atendimento/ia-com-dono-ausente";
 import type { Actor, HandlerCtx } from "@/lib/api/handlers/types";
 import { audit, isServiceRoleConfigured } from "@/lib/audit";
@@ -1552,7 +1557,25 @@ export async function sendMessageHandler(
     contactPhoneNumber: c.contacts?.phone_number ?? "",
     contactSocialIdentity: c.contacts?.social_identity ?? null,
   }).catch(() => ({ permite: false, motivo: "pre_go_live_indisponivel" }));
-  if (acessoAtual && !acessoAtual.permite) {
+  // A regra "IA com o dono quando o dono sai" (8011), quando a organização a
+  // deixa valer no canal em teste: a conversa com a marca automática DO DONO
+  // ATUAL é autorizada aqui como no gate — só ela, nunca o número inteiro.
+  let liberadaPelaRegraDePresenca = false;
+  if (
+    acessoAtual &&
+    !acessoAtual.permite &&
+    acessoAtual.motivo === "fora_da_lista_de_teste" &&
+    c.assignee_kind === "user" &&
+    modoAutomaticoDoDonoAtual(c.metadata, c.assigned_to_user_id)
+  ) {
+    const { data: org } = await supabase
+      .from("organizations")
+      .select("settings")
+      .eq("id", ctx.organization_id)
+      .maybeSingle();
+    liberadaPelaRegraDePresenca = regraLiberaCanalEmTeste((org as { settings?: unknown } | null)?.settings);
+  }
+  if (acessoAtual && !acessoAtual.permite && !liberadaPelaRegraDePresenca) {
     const { data: updated, error } = await supabase.from("messages").update({
       status: "failed",
       error_code: acessoAtual.motivo === "pre_go_live_indisponivel" ? "pre_go_live_indisponivel" : "pre_go_live",
