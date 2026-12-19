@@ -23,6 +23,8 @@ interface LinhaDeElegibilidade {
   force_human: boolean;
   ai_opt_out: boolean;
   assignee_kind: string | null;
+  /** `conversations.assigned_to_user_id` — o dono que a marca automática (8011) nomeia. */
+  assigned_to_user_id: string | null;
   /** `conversations.metadata` — o modo "IA com o dono" (#3967) mora aqui. */
   conversation_metadata: unknown;
   bot_silenced_until: Date | string | null;
@@ -67,6 +69,7 @@ export async function decidirElegibilidadeDaConversa(
         ct.email                     as email,
         ct.phone_number              as phone_number,
         cv.assignee_kind             as assignee_kind,
+        cv.assigned_to_user_id       as assigned_to_user_id,
         cv.metadata                  as conversation_metadata,
         cv.bot_silenced_until        as bot_silenced_until,
         ct.ai_authorized_at          as ai_authorized_at,
@@ -116,6 +119,7 @@ export async function decidirElegibilidadeDaConversa(
     aiOptOut: r.ai_opt_out,
     assigneeKind: r.assignee_kind,
     metadataDaConversa: r.conversation_metadata,
+    assignedToUserId: r.assigned_to_user_id,
     botSilencedUntil: r.bot_silenced_until,
     aiAuthorizedAt: r.ai_authorized_at,
     agora: input.agora,

@@ -182,8 +182,9 @@ describe("ia-com-dono: desligar", () => {
     const payload = estado.payload!;
     expect(Object.keys(payload).sort()).toEqual(["bot_silenced_until", "metadata"]);
     expect(payload.bot_silenced_until).toBe("infinity");
-    // Desligar REMOVE a chave: quem nunca ligou tem o mesmo jsonb de antes.
-    expect(payload.metadata).toEqual({});
+    // Desligar REMOVE a chave e grava a recusa explícita (8011): a regra de
+    // presença não religa o que uma pessoa desligou.
+    expect(payload.metadata).toEqual({ ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: expect.anything() } });
   });
 
   it("desligar não exige dono (é o caminho de saída, não de entrada)", async () => {
@@ -191,7 +192,22 @@ describe("ia-com-dono: desligar", () => {
     const res = await chamar({ ligado: false });
 
     expect(res.status).toBe(200);
-    expect(estado.payload!.metadata).toEqual({ handoff_tecnico: { chamado: "T-1" } });
+    expect(estado.payload!.metadata).toEqual({
+      handoff_tecnico: { chamado: "T-1" },
+      ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: null },
+    });
+  });
+
+  it("desligar à mão tira a marca do modo automático (8011)", async () => {
+    const estado = duble(
+      comDono({
+        bot_silenced_until: null,
+        metadata: { ai_com_dono: true, ia_com_dono_auto: { dono_user_id: "x", ativado_em: "2026-12-18T00:00:00Z" } },
+      }),
+    );
+    const res = await chamar({ ligado: false });
+    expect(res.status).toBe(200);
+    expect(estado.payload!.metadata).toEqual({ ia_com_dono_recusado_em: { em: expect.any(String), dono_user_id: expect.anything() } });
   });
 });
 
