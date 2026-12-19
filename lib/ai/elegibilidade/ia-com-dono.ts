@@ -212,13 +212,44 @@ export function modoAutomaticoAtivo(metadata: unknown, assignedToUserId?: string
 }
 
 /**
- * No ENVIO (o sink do pre_go_live, `app/api/v1/messages/_handler.ts`): a marca
- * automática é do dono atual? A pausa NÃO conta aqui, de propósito — é a mesma
- * régua do guarda de envio (`iaVetadaNoEnvio`): o turno que já estava saindo
- * quando o dono voltou termina; turno novo quem barra é o gate.
+ * A marca automática é do dono atual (pausada ou não)? Pré-filtro barato do
+ * sink: só então vale ler a configuração da organização.
  */
 export function modoAutomaticoDoDonoAtual(metadata: unknown, assignedToUserId: string | null | undefined): boolean {
   if (!lerModoIaComDono(metadata)) return false;
   const auto = lerModoAutomatico(metadata);
   return auto !== null && auto.donoUserId !== null && auto.donoUserId === (assignedToUserId ?? null);
+}
+
+/** Tolerância da pausa NO ENVIO: o turno que já estava saindo quando o dono voltou termina. */
+export const TOLERANCIA_DA_PAUSA_NO_ENVIO_MS = 5 * 60 * 1000;
+
+/**
+ * No ENVIO (o sink do pre_go_live em `app/api/v1/messages/_handler.ts` e o
+ * resgate do watchdog): esta mensagem DA IA pode sair num canal em teste fora
+ * da lista, pela regra de presença?
+ *
+ *   - só fala da IA (`ehIa`): automação, mensagem agendada e integração seguem
+ *     barradas pela lista — a exceção é da resposta da IA, não do número;
+ *   - só com a marca automática DO DONO ATUAL e a organização com
+ *     `libera_canal_em_teste`;
+ *   - pausada (o dono voltou): só nos primeiros minutos, para o turno que já
+ *     estava saindo terminar. Turno NOVO quem barra é o gate.
+ */
+export function envioDaIaLiberadoNoCanalEmTeste(e: {
+  ehIa: boolean;
+  assigneeKind: string | null | undefined;
+  assignedToUserId: string | null | undefined;
+  metadata: unknown;
+  orgSettings: unknown;
+  agora: Date;
+}): boolean {
+  if (!e.ehIa || e.assigneeKind !== "user") return false;
+  if (!regraLiberaCanalEmTeste(e.orgSettings)) return false;
+  if (!modoAutomaticoDoDonoAtual(e.metadata, e.assignedToUserId)) return false;
+  if (!lerModoAutomatico(e.metadata)?.pausado) return true;
+  const bruto = (e.metadata as Record<string, Record<string, unknown>>)[CHAVE_DA_IA_COM_DONO_AUTOMATICA]?.pausado_em;
+  const pausadoEm = typeof bruto === "string" ? new Date(bruto).getTime() : NaN;
+  if (Number.isNaN(pausadoEm)) return false;
+  return e.agora.getTime() - pausadoEm <= TOLERANCIA_DA_PAUSA_NO_ENVIO_MS;
 }

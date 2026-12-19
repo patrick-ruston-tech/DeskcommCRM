@@ -58,6 +58,11 @@ export async function decidirElegibilidadeDaConversa(
     ttlMs: number;
     /** Opcional: chamada existente não passa. */
     log?: Logger;
+    /**
+     * `true` só no drain e no turno de inbound: a IA com o dono automática vale
+     * no canal em teste para RESPONDER o cliente, nunca para falar primeiro.
+     */
+    respostaAInbound?: boolean;
   },
 ): Promise<DecisaoDaConversa | null> {
   const { rows } = await pool.query<LinhaDeElegibilidade>(
@@ -126,6 +131,7 @@ export async function decidirElegibilidadeDaConversa(
     ttlMs: input.ttlMs,
     tetoDoAnonimo:
       teto === null ? null : { limite: teto, respostasDaIa },
+    respostaAInbound: input.respostaAInbound === true,
   });
   // #3534: a decisão viaja com o fato que o medidor de clima precisa — a mesma
   // régua de equipe que o turno lê aqui, no mesmo `contact_tags`/`org_settings`.

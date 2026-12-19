@@ -25,6 +25,7 @@
  * é o WATCHDOG (admin-plane), o único lugar do engine autorizado a falar com o
  * WAHA diretamente (o envio normal segue via sendMessageHandler).
  */
+import { envioDaIaLiberadoNoCanalEmTeste } from '@/lib/ai/elegibilidade/ia-com-dono';
 import type pg from 'pg';
 
 import { canonicalWahaExternalId, chatIdFromWaMessageId, parseWahaMessageId, wahaEchoExternalIds } from '@/lib/waha/message-id';
@@ -655,13 +656,20 @@ export async function redriveQueued(
         operante: boolean;
         conversation_status?: string | null;
         message_metadata?: unknown;
+        conversation_metadata?: unknown;
+        assignee_kind?: string | null;
+        assigned_to_user_id?: string | null;
+        org_settings?: unknown;
       }>(
         `select s.metadata, c.phone_number, public.fn_org_operante(m.organization_id) as operante,
-                v.status as conversation_status, m.metadata as message_metadata
+                v.status as conversation_status, m.metadata as message_metadata,
+                v.metadata as conversation_metadata, v.assignee_kind, v.assigned_to_user_id,
+                o.settings as org_settings
          from messages m
          join channel_sessions s on s.id = m.channel_session_id and s.organization_id = m.organization_id
          join contacts c on c.id = m.contact_id and c.organization_id = m.organization_id
          join conversations v on v.id = m.conversation_id and v.organization_id = m.organization_id
+         join organizations o on o.id = m.organization_id
          where m.id = $1 and m.organization_id = $2 and m.status = 'queued'`,
         [m.id, m.organization_id],
       );
@@ -712,7 +720,24 @@ export async function redriveQueued(
         log.info('watchdog: reenvio bloqueado — canal pausado', { message_id: m.id });
         continue;
       }
-      if (preGoLiveAtivo(atual.metadata) && !numeroPodeTestar(atual.phone_number ?? '', lerNumerosDeTeste(atual.metadata))) {
+      // A regra de presença (8011) no canal em teste: a resposta DA IA (só ela
+      // grava `ai_actor_id` — automação também é `sent_via = 'ai'`) numa conversa
+      // com a marca automática do dono atual sai também pelo resgate, com a mesma
+      // régua do sink (`envioDaIaLiberadoNoCanalEmTeste`).
+      const msgMeta = atual.message_metadata as Record<string, unknown> | null | undefined;
+      const liberadaPelaRegraDePresenca = envioDaIaLiberadoNoCanalEmTeste({
+        ehIa: typeof msgMeta?.ai_actor_id === 'string' && msgMeta.ai_actor_id.length > 0,
+        assigneeKind: atual.assignee_kind,
+        assignedToUserId: atual.assigned_to_user_id,
+        metadata: atual.conversation_metadata,
+        orgSettings: atual.org_settings,
+        agora: new Date(),
+      });
+      if (
+        preGoLiveAtivo(atual.metadata) &&
+        !numeroPodeTestar(atual.phone_number ?? '', lerNumerosDeTeste(atual.metadata)) &&
+        !liberadaPelaRegraDePresenca
+      ) {
         await pool.query(
           `update messages set status = 'failed', error_code = 'pre_go_live',
              error_message = 'Envio automático bloqueado pelo modo de teste do canal.'

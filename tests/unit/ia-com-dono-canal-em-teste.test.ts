@@ -9,7 +9,11 @@
 import { describe, expect, it } from "vitest";
 
 import { decidirElegibilidade, montarEstadoDeElegibilidade } from "@/lib/ai/elegibilidade/gate";
-import { modoAutomaticoDoDonoAtual, regraLiberaCanalEmTeste } from "@/lib/ai/elegibilidade/ia-com-dono";
+import {
+  envioDaIaLiberadoNoCanalEmTeste,
+  modoAutomaticoDoDonoAtual,
+  regraLiberaCanalEmTeste,
+} from "@/lib/ai/elegibilidade/ia-com-dono";
 
 const DONA = "11111111-1111-4111-8111-111111111111";
 const OUTRA = "22222222-2222-4222-8222-222222222222";
@@ -27,6 +31,7 @@ function decidir(o: {
   orgSettings?: unknown;
   forceHuman?: boolean;
   aiOptOut?: boolean;
+  respostaAInbound?: boolean;
 }) {
   return decidirElegibilidade(
     montarEstadoDeElegibilidade({
@@ -45,6 +50,7 @@ function decidir(o: {
       aiAuthorizedAt: null,
       agora: AGORA,
       ttlMs: 1,
+      respostaAInbound: o.respostaAInbound ?? true,
     }),
   );
 }
@@ -52,6 +58,13 @@ function decidir(o: {
 describe("a IA com o dono automática no canal em teste", () => {
   it("dono ausente, marca dele, interruptor ligado: autoriza fora da lista", () => {
     expect(decidir({ metadata: auto() })).toMatchObject({ permite: true, motivo: "ia_com_dono_automatica" });
+  });
+
+  it("fora da resposta a uma mensagem do lead (follow-up, proativo): segue a lista", () => {
+    expect(decidir({ metadata: auto(), respostaAInbound: false })).toMatchObject({
+      permite: false,
+      motivo: "fora_da_lista_de_teste",
+    });
   });
 
   it("interruptor desligado (padrão): segue a lista", () => {
@@ -99,5 +112,33 @@ describe("o envio (sink) e a leitura do interruptor", () => {
     expect(regraLiberaCanalEmTeste(LIGADA)).toBe(true);
     expect(regraLiberaCanalEmTeste({ atendimento: { ia_com_dono_ausente: { ativo: true, libera_canal_em_teste: "true" } } })).toBe(false);
     expect(regraLiberaCanalEmTeste(null)).toBe(false);
+  });
+});
+
+describe("envioDaIaLiberadoNoCanalEmTeste (sink e resgate)", () => {
+  const base = {
+    ehIa: true,
+    assigneeKind: "user",
+    assignedToUserId: DONA,
+    metadata: auto(),
+    orgSettings: LIGADA,
+    agora: AGORA,
+  };
+  it("IA, marca do dono atual, interruptor ligado: libera", () => {
+    expect(envioDaIaLiberadoNoCanalEmTeste(base)).toBe(true);
+  });
+  it("quem não é a IA não passa", () => {
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, ehIa: false })).toBe(false);
+  });
+  it("pausa: libera só dentro da tolerância de 5 min", () => {
+    const ha = (min: number) => new Date(AGORA.getTime() - min * 60_000).toISOString();
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, metadata: auto({ pausado_em: ha(4) }) })).toBe(true);
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, metadata: auto({ pausado_em: ha(6) }) })).toBe(false);
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, metadata: auto({ pausado_em: "x" }) })).toBe(false);
+  });
+  it("outro dono, sem dono humano ou interruptor desligado: barra", () => {
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, assignedToUserId: OUTRA })).toBe(false);
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, assigneeKind: "agent" })).toBe(false);
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, orgSettings: {} })).toBe(false);
   });
 });
