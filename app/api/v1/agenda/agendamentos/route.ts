@@ -350,7 +350,10 @@ export async function GET(req: NextRequest): Promise<Response> {
     // item 3). `organization_id` continua vindo do cookie validado; os donos são
     // membros DESSA organização, com filtro explícito (mesmo caminho de
     // `app/api/v1/agenda/pessoas/route.ts`).
-    const { donos, erro: erroDosDonos } = await donosDaAgenda(activeOrg.orgId);
+    const { donos, erro: erroDosDonos } = await donosDaAgenda(
+      activeOrg.orgId,
+      activeOrg.vinculo_restrito ? authz.user.id : undefined,
+    );
     if (erroDosDonos) {
       logger.warn("[agenda.agendamentos] donos da agenda não vieram", {
         erro: erroDosDonos,
