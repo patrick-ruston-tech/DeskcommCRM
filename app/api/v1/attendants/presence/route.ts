@@ -67,15 +67,35 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth/require-role";
 import { PRESENCA_EXPIRA_SEGUNDOS } from "@/lib/atendimento/presenca";
+import { pausarIaComDonoDoDono } from "@/lib/atendimento/ia-com-dono-ausente";
 import { requireSupportWrite } from "@/lib/impersonate/support";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-/** As duas colunas que esta rota tem permissão de olhar. */
-const SELECT_COLS = "user_id, last_heartbeat_at";
+/** As colunas que esta rota tem permissão de olhar. */
+const SELECT_COLS = "user_id, last_heartbeat_at, last_activity_at";
 
-export async function POST(_req: NextRequest): Promise<Response> {
+/**
+ * O corpo só pode dizer UMA coisa: se a pessoa está ATIVA na tela (aba visível
+ * e interação recente — quem decide é o emissor, `useSinalDePresenca`). Tudo o
+ * mais é ignorado. Corpo ausente ou ilegível = batida passiva, como antes.
+ *
+ * Ativa, a batida também carimba `last_activity_at` (migration 8011), o sinal
+ * que a regra "IA com o dono quando o dono sai" lê — `last_heartbeat_at` conta
+ * aba esquecida aberta e não serve para dizer que há alguém ali.
+ */
+async function lerAtivo(req: NextRequest): Promise<boolean> {
+  try {
+    const corpo = (await req.json()) as unknown;
+    return Boolean(corpo && typeof corpo === "object" && (corpo as { ativo?: unknown }).ativo === true);
+  } catch {
+    return false;
+  }
+}
+
+export async function POST(req: NextRequest): Promise<Response> {
   // Sessão de suporte (impersonação) não emite presença: a pessoa na frente da
   // tela não é o atendente, e marcá-lo como presente seria o suporte virando
   // sinal de vida de outra pessoa.
@@ -88,6 +108,7 @@ export async function POST(_req: NextRequest): Promise<Response> {
   const { user: authUser, org: activeOrg } = authz;
 
   const agora = new Date();
+  const ativo = await lerAtivo(req);
   const supabase = await createClient();
 
   // Ler ANTES para saber se esta é a primeira batida: o `upsert` do PostgREST
@@ -108,6 +129,7 @@ export async function POST(_req: NextRequest): Promise<Response> {
         organization_id: activeOrg.orgId,
         user_id: authUser.id,
         last_heartbeat_at: agora.toISOString(),
+        ...(ativo ? { last_activity_at: agora.toISOString() } : {}),
       },
       { onConflict: "organization_id,user_id" },
     )
@@ -128,6 +150,11 @@ export async function POST(_req: NextRequest): Promise<Response> {
     });
   }
 
+  // A pessoa está ativa na tela: a IA com o dono ligada PELA REGRA (8011) se
+  // cala agora nas conversas dela, sem esperar o cron. Sem `await` — a batida
+  // não espera, e a função nunca lança (o cron repete se falhar).
+  if (ativo) void pausarIaComDonoDoDono(createAdminClient(), activeOrg.orgId, authUser.id);
+
   // A resposta diz o que foi carimbado e até quando vale — e nada sobre
   // disponibilidade: o cliente não tem como concluir desta rota que o plantão
   // mudou, porque ela não muda e não conta o estado dele.
@@ -135,6 +162,7 @@ export async function POST(_req: NextRequest): Promise<Response> {
     {
       user_id: data.user_id,
       last_heartbeat_at: data.last_heartbeat_at,
+      last_activity_at: (data as { last_activity_at?: string | null }).last_activity_at ?? null,
       present: true,
       presence_expires_at: new Date(
         agora.getTime() + PRESENCA_EXPIRA_SEGUNDOS * 1000,
