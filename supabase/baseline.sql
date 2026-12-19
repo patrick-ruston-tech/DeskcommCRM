@@ -98633,26 +98633,9 @@ create policy calendar_external_events_escopo_select on public.calendar_external
     )
   );
 
-do $$
-begin
-  if to_regclass('public.calendar_selected_external_events') is not null
-     and (select relkind from pg_class where oid = 'public.calendar_selected_external_events'::regclass) in ('r','p') then
-    execute 'drop policy if exists calendar_selected_external_events_escopo_select on public.calendar_selected_external_events';
-    execute $p$
-      create policy calendar_selected_external_events_escopo_select on public.calendar_selected_external_events
-        for select to authenticated
-        using (
-          organization_id in (select public.fn_orgs_do_escopo())
-          and exists (
-            select 1 from public.calendar_connections c
-             where c.organization_id = calendar_selected_external_events.organization_id
-               and c.id = calendar_selected_external_events.connection_id
-               and c.user_id = (select auth.uid())
-          )
-        )
-    $p$;
-  end if;
-end $$;
+-- calendar_selected_external_events é VIEW com security_invoker sobre
+-- calendar_external_events: herda a regra _escopo_select de lá. Policy em
+-- view não existe — e o guard do update.sh a cobraria como ausente.
 
 drop policy if exists calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions;
 create policy calendar_availability_exceptions_escopo_select on public.calendar_availability_exceptions
