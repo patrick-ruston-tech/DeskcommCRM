@@ -34,7 +34,8 @@
  *
  * `organizations.settings.atendimento.ia_com_dono_ausente`:
  *   { "ativo": true, "minutos": 10, "usuarios": ["<user_id>", ...] }
- * `usuarios` ausente = todo dono humano da organização. Desligar = `ativo: false`
+ * `usuarios` ausente = todo dono humano com linha em `attendant_availability`
+ * (quem nunca abriu a tela não tem sinal; para cobri-lo, liste-o em `usuarios`). Desligar = `ativo: false`
  * (ou apagar a chave): o cron limpa a marca de todas as conversas na rodada seguinte.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -141,6 +142,29 @@ export async function pausarIaComDonoDoDono(
     const { data: org } = await admin.from("organizations").select("settings").eq("id", organizationId).maybeSingle();
     const config = lerConfigIaComDonoAusente((org as { settings?: unknown } | null)?.settings);
     if (config === null || !regraValeParaUsuario(config, userId)) return 0;
+    // Fora do plantão/jornada a pessoa conta como AUSENTE mesmo com a tela
+    // aberta (ver o cabeçalho): pausar aqui brigaria com o cron, que religaria
+    // no minuto seguinte e reenfileiraria a mesma mensagem. Só pausa de plantão.
+    const { data: disp } = await admin
+      .from("attendant_availability")
+      .select("is_available, schedule, online_any_time")
+      .eq("organization_id", organizationId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    const d = disp as { is_available: boolean | null; schedule: unknown; online_any_time: boolean | null } | null;
+    const foraDoPlantao =
+      motivoDaAusencia(
+        {
+          isAvailable: d?.is_available === true,
+          schedule: d?.schedule ?? null,
+          onlineAnyTime: d?.online_any_time === true,
+          ultimaAtividadeEm: new Date(),
+          ultimaMensagemManualEm: null,
+        },
+        new Date(),
+        config.minutos,
+      ) === "fora_do_plantao";
+    if (foraDoPlantao) return 0;
     const { data, error } = await admin.rpc("fn_ia_com_dono_auto_pausar", { p_org: organizationId, p_user: userId });
     if (error) throw new Error(error.message);
     const n = typeof data === "number" ? data : 0;

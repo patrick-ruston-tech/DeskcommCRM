@@ -7,7 +7,7 @@
  *     dono desconhecido calam a IA; ligado à mão segue como sempre;
  *   - o gate lê o modo pela mesma função.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   donoAusente,
@@ -187,5 +187,37 @@ describe("o apêndice do baseline espelha a migration 8011", () => {
     const baseline = readFileSync(join(raiz, "supabase", "baseline.sql"), "utf8");
     expect(migration.length).toBeGreaterThan(1000);
     expect(baseline.replace(/\r\n/g, "\n").includes(migration.replace(/\r\n/g, "\n").trimEnd())).toBe(true);
+  });
+});
+
+describe("a volta do dono só pausa dentro do plantão", () => {
+  function admin(disp: Record<string, unknown> | null) {
+    const rpc = vi.fn(async () => ({ data: 3, error: null }));
+    const from = (tabela: string) => {
+      const q = {
+        select: () => q,
+        eq: () => q,
+        maybeSingle: async () =>
+          tabela === "organizations"
+            ? { data: { settings: { atendimento: { ia_com_dono_ausente: { ativo: true } } } }, error: null }
+            : { data: disp, error: null },
+      };
+      return q;
+    };
+    return { rpc, from };
+  }
+
+  it("de plantão: pausa", async () => {
+    const { pausarIaComDonoDoDono } = await import("@/lib/atendimento/ia-com-dono-ausente");
+    const a = admin({ is_available: true, schedule: {}, online_any_time: true });
+    expect(await pausarIaComDonoDoDono(a as never, "org", DONA)).toBe(3);
+    expect(a.rpc).toHaveBeenCalledWith("fn_ia_com_dono_auto_pausar", { p_org: "org", p_user: DONA });
+  });
+
+  it("fora do plantão (chave desligada): não pausa — senão brigaria com o cron", async () => {
+    const { pausarIaComDonoDoDono } = await import("@/lib/atendimento/ia-com-dono-ausente");
+    const a = admin({ is_available: false, schedule: {}, online_any_time: true });
+    expect(await pausarIaComDonoDoDono(a as never, "org", DONA)).toBe(0);
+    expect(a.rpc).not.toHaveBeenCalled();
   });
 });
