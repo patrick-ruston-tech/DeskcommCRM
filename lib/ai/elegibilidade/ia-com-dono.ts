@@ -70,7 +70,7 @@ export function lerModoIaComDono(metadata: unknown): boolean {
 export function metadataComModoIaComDono(
   metadata: unknown,
   ligado: boolean,
-  opcoes: { agora?: Date } = {},
+  opcoes: { agora?: Date; donoUserId?: string | null } = {},
 ): Record<string, unknown> {
   const base =
     metadata && typeof metadata === "object" && !Array.isArray(metadata)
@@ -86,7 +86,14 @@ export function metadataComModoIaComDono(
     return { ...base, [CHAVE_DA_IA_COM_DONO]: true };
   }
   delete base[CHAVE_DA_IA_COM_DONO];
-  if (opcoes.agora) base[CHAVE_DA_RECUSA_DA_IA_COM_DONO] = opcoes.agora.toISOString();
+  // A recusa é DO DONO de agora: depois que a conversa muda de mãos, ela não
+  // vale para o novo dono (a regra de presença lê `dono_user_id`).
+  if (opcoes.agora) {
+    base[CHAVE_DA_RECUSA_DA_IA_COM_DONO] = {
+      em: opcoes.agora.toISOString(),
+      dono_user_id: opcoes.donoUserId ?? null,
+    };
+  }
   return base;
 }
 
@@ -102,7 +109,10 @@ export function modoProtegeODono(e: {
   metadata: unknown;
   assignedToUserId: string | null;
 }): boolean {
-  return lerModoIaComDono(e.metadata) && (e.assignedToUserId ?? null) !== null;
+  // Modo ligado PELA REGRA de presença (8011) só protege enquanto está ativo:
+  // pausado (o dono voltou) ou de outro dono, a conversa segue a régua normal de
+  // devolução — senão a primeira ausência travaria a devolução para sempre.
+  return (e.assignedToUserId ?? null) !== null && iaComDonoAtiva(e.metadata, e.assignedToUserId);
 }
 
 /**

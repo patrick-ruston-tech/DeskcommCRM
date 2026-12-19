@@ -94,14 +94,16 @@ function instante(v: Date | string | null): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
+export type MotivoDaAusencia = "fora_do_plantao" | "sem_atividade";
+
 /**
- * O dono está AUSENTE agora? (a regra, pura)
+ * Por que o dono está AUSENTE agora? `null` = presente. (a regra, pura)
  *
  * Ausente = fora do plantão/jornada, OU sem atividade real há `minutos`.
  * Atividade com relógio do cliente adiantado (instante no futuro) conta como
  * recente: a pergunta é "houve atividade?", não "quando exatamente".
  */
-export function donoAusente(f: FatosDePresenca, agora: Date, minutos: number): boolean {
+export function motivoDaAusencia(f: FatosDePresenca, agora: Date, minutos: number): MotivoDaAusencia | null {
   const schedule =
     f.schedule && typeof f.schedule === "object" && !Array.isArray(f.schedule)
       ? (f.schedule as { timezone?: string; windows?: Array<{ dow: number; start: string; end: string }> })
@@ -114,10 +116,15 @@ export function donoAusente(f: FatosDePresenca, agora: Date, minutos: number): b
     },
     agora,
   );
-  if (!plantao) return true;
+  if (!plantao) return "fora_do_plantao";
   const ultima = Math.max(instante(f.ultimaAtividadeEm) ?? -Infinity, instante(f.ultimaMensagemManualEm) ?? -Infinity);
-  if (ultima === -Infinity) return true;
-  return agora.getTime() - ultima > minutos * 60 * 1000;
+  if (ultima === -Infinity) return "sem_atividade";
+  return agora.getTime() - ultima > minutos * 60 * 1000 ? "sem_atividade" : null;
+}
+
+/** O dono está AUSENTE agora? */
+export function donoAusente(f: FatosDePresenca, agora: Date, minutos: number): boolean {
+  return motivoDaAusencia(f, agora, minutos) !== null;
 }
 
 /**

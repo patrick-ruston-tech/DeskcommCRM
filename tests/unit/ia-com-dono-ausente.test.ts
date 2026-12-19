@@ -133,7 +133,9 @@ describe("o modo ATIVO para turno novo", () => {
   it("o interruptor da tela tira a marca; desligar à mão grava a recusa", () => {
     expect(metadataComModoIaComDono(auto(), true)).toEqual({ ai_com_dono: true });
     const off = metadataComModoIaComDono({ ...auto(), outra: 1 }, false, { agora: AGORA });
-    expect(off).toEqual({ outra: 1, ia_com_dono_recusado_em: AGORA.toISOString() });
+    expect(off).toEqual({ outra: 1, ia_com_dono_recusado_em: { em: AGORA.toISOString(), dono_user_id: null } });
+    const offDono = metadataComModoIaComDono(auto(), false, { agora: AGORA, donoUserId: DONA });
+    expect(offDono).toEqual({ ia_com_dono_recusado_em: { em: AGORA.toISOString(), dono_user_id: DONA } });
     expect(metadataComModoIaComDono({ ia_com_dono_recusado_em: "x" }, true)).toEqual({ ai_com_dono: true });
   });
 });

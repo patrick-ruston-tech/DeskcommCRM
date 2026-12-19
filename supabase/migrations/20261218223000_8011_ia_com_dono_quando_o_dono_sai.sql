@@ -18,8 +18,9 @@
 -- `metadata.ia_com_dono_auto = { dono_user_id, ativado_em, pausado_em?, reprocessado_em? }`.
 -- Ela distingue o modo ligado PELA REGRA do ligado À MÃO: conversa com
 -- `ai_com_dono = true` e SEM a marca é escolha de uma pessoa, e nenhuma função
--- daqui a toca. `metadata.ia_com_dono_recusado_em` (gravada pelo interruptor da
--- tela ao desligar) é a recusa explícita: a regra não religa aquela conversa.
+-- daqui a toca. `metadata.ia_com_dono_recusado_em = { em, dono_user_id }` (gravada
+-- pelo interruptor da tela ao desligar) é a recusa explícita: a regra não religa
+-- aquela conversa enquanto ela for do mesmo dono.
 --
 -- Pausa ≠ desligar: com `pausado_em`, o gate (drain e turno) veta turno NOVO
 -- (`iaComDonoAtiva`), e o guarda de envio — que lê só `ai_com_dono` — deixa
@@ -40,11 +41,32 @@ create index if not exists idx_conversations_ia_com_dono_auto
   on public.conversations (organization_id)
   where (metadata ? 'ia_com_dono_auto');
 
+-- ─── houve atividade do dono depois do corte? ──────────────────────────────
+create or replace function public.fn_ia_com_dono_auto_teve_atividade(p_org uuid, p_user uuid, p_corte timestamptz)
+returns boolean
+language sql
+stable
+security invoker
+set search_path = public, pg_temp
+as $$
+  select exists (
+           select 1 from public.attendant_availability a
+            where a.organization_id = p_org and a.user_id = p_user
+              and a.last_activity_at >= p_corte)
+      or exists (
+           select 1 from public.messages m
+            where m.organization_id = p_org
+              and m.direction = 'outbound'
+              and m.sent_via = 'user'
+              and m.sent_by_user_id = p_user
+              and m.sent_at >= p_corte);
+$$;
+
 -- ─── ligar: o dono saiu ─────────────────────────────────────────────────────
 -- Liga (ou retoma da pausa) o modo nas conversas claimed do dono. Devolve
 -- quantas mudaram. Conversas com o modo ligado À MÃO, recusadas, de grupo ou
 -- com contato travado ficam de fora.
-create or replace function public.fn_ia_com_dono_auto_ligar(p_org uuid, p_user uuid)
+create or replace function public.fn_ia_com_dono_auto_ligar(p_org uuid, p_user uuid, p_corte timestamptz default null)
 returns integer
 language plpgsql
 security invoker
@@ -53,6 +75,13 @@ as $$
 declare
   v_n integer;
 begin
+  -- A guarda contra a corrida com a volta do dono: o cron decidiu "ausente"
+  -- olhando a atividade ANTES desta chamada. Se a batida ativa ou a mensagem
+  -- manual chegou depois do corte, o dono voltou — não liga nada.
+  if p_corte is not null and fn_ia_com_dono_auto_teve_atividade(p_org, p_user, p_corte) then
+    return 0;
+  end if;
+
   update public.conversations cv
      set metadata = coalesce(cv.metadata, '{}'::jsonb)
                     || jsonb_build_object(
@@ -72,7 +101,25 @@ begin
      and coalesce(ct.force_human, false) = false
      and coalesce(ct.ai_opt_out, false) = false
      and coalesce(ct.is_blocked, false) = false
-     and not (coalesce(cv.metadata, '{}'::jsonb) ? 'ia_com_dono_recusado_em')
+     -- recusa explícita (o interruptor desligado à mão) DESTE dono. A recusa
+     -- gravada para outro dono não vale depois que a conversa mudou de mãos.
+     and coalesce(cv.metadata -> 'ia_com_dono_recusado_em' ->> 'dono_user_id', '') is distinct from p_user::text
+     -- só o silêncio que vem do PRÓPRIO atendimento dela é limpo: o claim, a
+     -- resposta manual (tela ou celular) ou a passagem que entregou a conversa
+     -- a ela. Pausa feita à mão, interlocutor automático, teto de respostas e
+     -- handoff da IA DEPOIS do claim ficam como estão — a regra não os fura.
+     and (
+       cv.last_handoff_reason is null
+       or cv.last_handoff_reason = 'Atendimento manual pelo canal (resposta fora do CRM)'
+       or (cv.last_handoff_reason not in (
+             'Automático pausado pelo atendente',
+             'Automático pausado pela integração',
+             'interlocutor_automatico',
+             'Teto de respostas automáticas por conversa')
+           and cv.assigned_at is not null
+           and cv.last_handoff_at is not null
+           and cv.last_handoff_at < cv.assigned_at)
+     )
      -- ligado à mão (sem a marca): escolha de uma pessoa, não se toca.
      -- (coalesce: chave ausente daria NULL e o NOT de NULL excluiria a linha)
      and not coalesce((cv.metadata -> 'ai_com_dono') = 'true'::jsonb
@@ -114,7 +161,7 @@ $$;
 -- reprocessadas desde a última ativação, carimba `reprocessado_em` e devolve,
 -- para cada uma, a última mensagem SE ela for do cliente e tiver menos de 24 h
 -- (a janela do WhatsApp). Quem enfileira o turno é o chamador, pelo drain.
-create or replace function public.fn_ia_com_dono_auto_reprocessar(p_org uuid, p_user uuid, p_limite integer)
+create or replace function public.fn_ia_com_dono_auto_reprocessar(p_org uuid, p_user uuid, p_limite integer, p_corte timestamptz default null)
 returns table (
   conversation_id uuid,
   contact_id uuid,
@@ -129,6 +176,8 @@ as $$
     select cv.id
       from public.conversations cv
      where cv.organization_id = p_org
+       -- a mesma guarda do `ligar`: dono que voltou depois do corte não tem reprocesso.
+       and (p_corte is null or not fn_ia_com_dono_auto_teve_atividade(p_org, p_user, p_corte))
        and cv.metadata ? 'ia_com_dono_auto'
        and (cv.metadata -> 'ai_com_dono') = 'true'::jsonb
        and (cv.metadata -> 'ia_com_dono_auto' ->> 'dono_user_id') = p_user::text
@@ -157,6 +206,8 @@ as $$
         from public.messages msg
        where msg.conversation_id = m.id
          and msg.organization_id = p_org
+         -- reação não é mensagem a responder.
+         and msg.type is distinct from 'reaction'
        order by msg.sent_at desc nulls last, msg.created_at desc
        limit 1
     ) ultima
@@ -196,11 +247,13 @@ begin
 end;
 $$;
 
-revoke all on function public.fn_ia_com_dono_auto_ligar(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.fn_ia_com_dono_auto_teve_atividade(uuid, uuid, timestamptz) from public, anon, authenticated;
+revoke all on function public.fn_ia_com_dono_auto_ligar(uuid, uuid, timestamptz) from public, anon, authenticated;
 revoke all on function public.fn_ia_com_dono_auto_pausar(uuid, uuid) from public, anon, authenticated;
-revoke all on function public.fn_ia_com_dono_auto_reprocessar(uuid, uuid, integer) from public, anon, authenticated;
+revoke all on function public.fn_ia_com_dono_auto_reprocessar(uuid, uuid, integer, timestamptz) from public, anon, authenticated;
 revoke all on function public.fn_ia_com_dono_auto_limpar(jsonb) from public, anon, authenticated;
-grant execute on function public.fn_ia_com_dono_auto_ligar(uuid, uuid) to service_role;
+grant execute on function public.fn_ia_com_dono_auto_teve_atividade(uuid, uuid, timestamptz) to service_role;
+grant execute on function public.fn_ia_com_dono_auto_ligar(uuid, uuid, timestamptz) to service_role;
 grant execute on function public.fn_ia_com_dono_auto_pausar(uuid, uuid) to service_role;
-grant execute on function public.fn_ia_com_dono_auto_reprocessar(uuid, uuid, integer) to service_role;
+grant execute on function public.fn_ia_com_dono_auto_reprocessar(uuid, uuid, integer, timestamptz) to service_role;
 grant execute on function public.fn_ia_com_dono_auto_limpar(jsonb) to service_role;

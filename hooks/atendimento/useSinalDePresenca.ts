@@ -68,7 +68,13 @@ export function useSinalDePresenca(ativo: boolean): void {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ativo: ativa }),
+        // O servidor carimba a atividade no instante da última interação, não no
+        // da batida (8011): a ausência conta a partir de quando a pessoa parou.
+        body: JSON.stringify({
+          ativo: ativa,
+          ocioso_ha_segundos:
+            ativa && ultimaInteracaoEm ? Math.floor((agora.getTime() - ultimaInteracaoEm.getTime()) / 1000) : 0,
+        }),
       }).catch(() => {
         // Silencioso de propósito: perder uma batida não é erro para quem usa a
         // tela — o prazo do sinal tolera duas perdidas seguidas e o próximo
