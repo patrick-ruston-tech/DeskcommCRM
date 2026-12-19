@@ -32959,7 +32959,8 @@ alter table public.voice_calls
 alter table public.voice_calls drop constraint if exists voice_calls_provider_check;
 alter table public.voice_calls
   add constraint voice_calls_provider_check
-  check (provider = any (array['wacalls', 'sip']));
+  -- 'api4com' e '3c': migration 8004 (série do fork). Vocabulário final AQUI, num bloco só.
+  check (provider = any (array['wacalls', 'sip', 'api4com', '3c']));
 
 alter table public.voice_calls drop constraint if exists voice_calls_handled_by_check;
 alter table public.voice_calls
@@ -98350,6 +98351,73 @@ create index if not exists idx_channel_sessions_probe_fila
 
 comment on column public.channel_sessions.health_probe_at is
   'A vez da sessão na fila da varredura de saúde: carimbada a cada TENTATIVA de sonda (inclusive a que lança ou não responde). NULL = nunca sondada, a cabeça da fila. NÃO é "última verificação bem-sucedida" — essa é last_health_check_at.';
+
+-- ---- botão Ligar pela API4COM e a ligação do 3C no negócio (migration 8004, série do fork) ----
+-- Espelho de supabase/migrations/20261218193000_8004_ligar_pela_api4com.sql (o porquê está no cabeçalho dela).
+create table if not exists public.telefonia_api4com (
+  organization_id uuid primary key references public.organizations(id) on delete cascade,
+  token_encrypted bytea not null,
+  token_iv bytea not null,
+  token_tag bytea not null,
+  token_last4 text not null,
+  api_base text not null default 'https://api.api4com.com/api/v1',
+  webhook_token_hash text unique,
+  is_active boolean not null default true,
+  updated_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+comment on table public.telefonia_api4com is
+  'Conta API4COM da organização para o botão Ligar (fork). Token cifrado AES-GCM pelo servidor; RLS sem policy: só o service role lê/grava. Migration 8004.';
+
+alter table public.telefonia_api4com enable row level security;
+revoke all on public.telefonia_api4com from anon, authenticated;
+grant select, insert, update, delete on public.telefonia_api4com to service_role;
+
+drop trigger if exists trg_telefonia_api4com_set_updated_at on public.telefonia_api4com;
+create trigger trg_telefonia_api4com_set_updated_at
+  before update on public.telefonia_api4com
+  for each row execute function public.fn_set_updated_at();
+
+create table if not exists public.telefonia_ramais (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  provider text not null default 'api4com',
+  ramal text not null,
+  updated_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint telefonia_ramais_provider_check check (provider = any (array['api4com'])),
+  constraint telefonia_ramais_ramal_check check (ramal ~ '^[0-9]{2,8}$'),
+  constraint telefonia_ramais_usuario_unico unique (organization_id, provider, user_id),
+  constraint telefonia_ramais_ramal_unico unique (organization_id, provider, ramal)
+);
+
+comment on table public.telefonia_ramais is
+  'Ramal de telefonia de cada usuário na organização (fork; hoje só API4COM). Escrita só pelo servidor. Migration 8004.';
+
+alter table public.telefonia_ramais enable row level security;
+revoke all on public.telefonia_ramais from anon;
+revoke insert, update, delete, truncate on public.telefonia_ramais from authenticated;
+grant select on public.telefonia_ramais to authenticated;
+grant select, insert, update, delete on public.telefonia_ramais to service_role;
+
+drop policy if exists telefonia_ramais_select on public.telefonia_ramais;
+create policy telefonia_ramais_select on public.telefonia_ramais
+  for select using (organization_id in (select public.fn_user_org_ids()));
+
+drop trigger if exists trg_telefonia_ramais_set_updated_at on public.telefonia_ramais;
+create trigger trg_telefonia_ramais_set_updated_at
+  before update on public.telefonia_ramais
+  for each row execute function public.fn_set_updated_at();
+
+-- voice_calls_provider_check com 'api4com' e '3c': no bloco original da 0348 acima (uma constraint, um bloco).
+
+comment on column public.voice_calls.provider is
+  'Discrimina a origem da ligação: ''wacalls'' (WhatsApp, #628/#697), ''sip'' (Asterisk/AudioSocket, #677), ''api4com'' (botão Ligar, fork 8004) ou ''3c'' (discador 3C Plus pelo webhook da fonte, fork 8004). Em api4com/3c, wacalls_call_id guarda a chave idempotente prefixada (api4com:<id>, 3c:<id>) e metadata guarda ramal, gravação e causa.';
+
 
 -- ---- posse dos objetos de public converge de novo, no fim do arquivo (migration 9651) ----
 --

@@ -51,6 +51,7 @@ import { SnoozeButton } from "@/components/inbox/SnoozeButton";
 import { DialogoDeConvite, ParticipantesDaConversa } from "@/components/inbox/ParticipantesDaConversa";
 import { DialogoMoverParaFila, ItemMoverParaFila } from "@/components/inbox/MoverParaFila";
 import { DialButton } from "@/components/voice/DialButton";
+import { BotaoLigar } from "@/components/telefonia/BotaoLigar";
 import { VideoCallButton } from "@/components/inbox/VideoCallButton";
 import { ItemReservarServico, ReservarServicoNaConversa } from "@/components/agenda/ReservarServicoNaConversa";
 import { motivoDoContato } from "@/lib/inbox/motivo-do-envio-bloqueado";
@@ -691,6 +692,11 @@ export function ConversationHeader({
             O nome acessível é "Mais ações", o mesmo da barra de ações em lote.
             No celular o gatilho tem 44px (`w-11`, como a busca ao lado); o
             `lg:w-8` só vale onde há ponteiro fino. */}
+        {/* Botão Ligar pela API4COM (fork 8004): visível porque mostra o status
+            da ligação ao lado; some sozinho sem conta/ramal. Grupo não liga. */}
+        {!conversation.is_group && c?.id && c.phone_number && (
+          <BotaoLigar conversationId={conversation.id} compacto />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

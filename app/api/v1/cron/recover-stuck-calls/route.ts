@@ -39,6 +39,7 @@ import { autorizaCron } from "@/lib/auth/cron-auth";
 import { recursoOcioso } from "@/lib/cron/piso-ocioso";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sincronizarPendentesApi4com } from "@/lib/telefonia/sincronizar";
 
 export const dynamic = "force-dynamic";
 
@@ -65,8 +66,25 @@ export async function recoverStuckCalls(
   admin: ReturnType<typeof createAdminClient>,
   now: Date,
   requestId: string,
+  /**
+   * Fork 8004: as ligações do botão Ligar (API4COM) NÃO são encerradas às
+   * cegas: o resultado delas está no CDR da API4COM, e esta função o busca.
+   * Opcional para o teste da regra não precisar de rede.
+   */
+  sincronizarApi4com?: typeof sincronizarPendentesApi4com,
 ): Promise<RecoverCallsResult> {
   const cutoff = new Date(now.getTime() - STUCK_CALL_AFTER_MS).toISOString();
+
+  if (sincronizarApi4com) {
+    try {
+      await sincronizarApi4com(admin, now);
+    } catch (err) {
+      logger.error("[recover-stuck-calls] sincronizar API4COM falhou", {
+        error: err instanceof Error ? err.message : String(err),
+        requestId,
+      });
+    }
+  }
 
   // Corte por `created_at`, que ninguém reescreve. `started_at` da ponte do
   // WaCalls vem do relógio do upstream; medir pela coluna que outro código
@@ -74,6 +92,7 @@ export async function recoverStuckCalls(
   const { data, error } = await admin
     .from("voice_calls")
     .select("id, organization_id")
+    .in("provider", ["wacalls", "sip"])
     .in("status", [...STATUS_DE_TOQUE])
     .lt("created_at", cutoff)
     .limit(SCAN_LIMIT);
@@ -148,7 +167,7 @@ async function handle(req: NextRequest): Promise<Response> {
 
   let result: RecoverCallsResult;
   try {
-    result = await recoverStuckCalls(createAdminClient(), new Date(), requestId);
+    result = await recoverStuckCalls(createAdminClient(), new Date(), requestId, sincronizarPendentesApi4com);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     logger.error("[recover-stuck-calls] falhou", { error: detail, requestId });
