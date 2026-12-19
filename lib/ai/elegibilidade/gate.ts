@@ -350,6 +350,12 @@ export function montarEstadoDeElegibilidade(raw: {
   ttlMs: number;
   /** Teto do anônimo já lido pelos loaders (F4). Ausente = não se aplica. */
   tetoDoAnonimo?: EstadoDeElegibilidade["tetoDoAnonimo"];
+  /**
+   * A pergunta é sobre RESPONDER uma mensagem que o cliente mandou (drain e
+   * turno de inbound)? Só aí a IA com o dono automática vale no canal em teste.
+   * Caminhos proativos (follow-up, automação, retomada) não passam: ausente = não.
+   */
+  respostaAInbound?: boolean;
 }): EstadoDeElegibilidade {
   const autorizadoEm = normalizarInstante(raw.aiAuthorizedAt);
   const modo = lerModoDoGate(raw.aiGate);
@@ -370,6 +376,7 @@ export function montarEstadoDeElegibilidade(raw: {
     assigneeKind: raw.assigneeKind,
     iaComDono: iaComDonoAtiva(raw.metadataDaConversa, raw.assignedToUserId),
     iaComDonoAutomaticaNoCanalEmTeste:
+      raw.respostaAInbound === true &&
       raw.assigneeKind === "user" &&
       regraLiberaCanalEmTeste(raw.orgSettings) &&
       modoAutomaticoAtivo(raw.metadataDaConversa, raw.assignedToUserId),
