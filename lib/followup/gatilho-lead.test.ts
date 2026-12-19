@@ -36,6 +36,7 @@ function fakeDb(opts: {
   tags?: string[];
   noDeGatilho?: string | null;
   pedeAgente?: boolean;
+  ocupaVaga?: boolean;
   jaVivo?: boolean;
   stale?: boolean;
   registro: Registro;
@@ -54,7 +55,11 @@ function fakeDb(opts: {
     },
     async carregaNoDeGatilho() {
       if (opts.noDeGatilho === null) return null;
-      return { id: opts.noDeGatilho ?? "t1", pedeAgente: opts.pedeAgente ?? true };
+      return {
+        id: opts.noDeGatilho ?? "t1",
+        pedeAgente: opts.pedeAgente ?? true,
+        ocupaVaga: opts.ocupaVaga ?? true,
+      };
     },
     async insereEnrollment(input) {
       if (opts.stale) return { inserted: false, id: null, reason: "stale_origin" };
@@ -200,6 +205,25 @@ describe("aplicaGatilhoDeLead — o enrollment", () => {
         idempotency_key: `gatilho-lead:${EVENTO}`,
       },
     ]);
+  });
+
+  it("fluxo sem envio nasce fora da vaga e não bloqueia o fluxo que envia", async () => {
+    const reg = registro();
+    const s = await aplicaGatilhoDeLead(
+      {
+        db: fakeDb({
+          pointers: [pointerArmado],
+          pedeAgente: false,
+          ocupaVaga: false,
+          registro: reg,
+        }),
+        gateDb: fakeGate([]),
+        clock: CLOCK,
+      },
+      evento(),
+    );
+    expect(s.enrolled).toBe(1);
+    expect(reg.enrollments[0]).toMatchObject({ foraDaVaga: true });
   });
 
   it("contato já vivo em outro fluxo é skip, sem proveniência", async () => {

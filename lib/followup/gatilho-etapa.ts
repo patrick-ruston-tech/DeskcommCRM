@@ -163,6 +163,8 @@ export interface GatilhoEtapaDb {
      */
     next_eval_at?: string;
     agent_id: string | null;
+    /** Fluxo só interno: nasce fora da vaga anti-spam (ver `fluxoOcupaVaga`). */
+    foraDaVaga?: boolean;
   }): Promise<{ inserted: boolean; id: string | null; reason?: "stale_origin" | "sem_canal" }>;
   /** A linha de proveniência na timeline do enrollment. */
   insereEventoDoEnrollment(evento: {
@@ -332,6 +334,7 @@ export async function aplicaGatilhoDeEtapa(
       // `next_eval_at` NÃO vai: o default do banco decide. Ver o comentário na
       // interface e a migration 0147.
       agent_id: agentId,
+      foraDaVaga: noDeGatilho.ocupaVaga === false,
     });
     if (!inserted) {
       if (reason === "stale_origin")
@@ -425,13 +428,15 @@ export function createSupabaseGatilhoEtapaDb(admin: SupabaseClient): GatilhoEtap
     },
 
     async insereEnrollment(input) {
-      const { service_origin: _origin, event_id, ...values } = input;
+      const { service_origin: _origin, event_id, foraDaVaga, ...values } = input;
       // Doc 478: abrir o atendimento só para inscrever. Com um follow-up vivo o
       // índice `idx_followup_enrollments_one_live` recusaria o INSERT DEPOIS de
       // `fn_service_begin` já ter reaberto a conversa encerrada — conversa aberta
       // e nada inscrito. Pergunta antes; o 23505 abaixo segue cobrindo a corrida.
-      const vivos = await lerContatosComInscricaoViva(admin, input.organization_id, [input.contact_id]);
-      if (vivos.size > 0) return { inserted: false, id: null };
+      if (!foraDaVaga) {
+        const vivos = await lerContatosComInscricaoViva(admin, input.organization_id, [input.contact_id]);
+        if (vivos.size > 0) return { inserted: false, id: null };
+      }
       // #5501: a fronteira do evento quando ela serve; senão o atendimento é
       // ABERTO aqui — a mesma régua da inscrição manual (`enroll.ts`). Sem
       // número conectado não há por onde escrever: conta `sem_canal`, não cala.
@@ -447,6 +452,7 @@ export function createSupabaseGatilhoEtapaDb(admin: SupabaseClient): GatilhoEtap
         .from("followup_enrollments")
         .insert({
           ...values,
+          ...(foraDaVaga ? { status: "dormente" } : {}),
           conversation_id: boundary.conversation_id,
           service_boundary: boundary,
         })

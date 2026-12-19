@@ -82,6 +82,7 @@ import { renderizarTextoDeFollowup } from "@/lib/automation/texto-do-followup";
 import type { EventRow } from "@/lib/event-log/dispatcher";
 import { quandoDoRetornoVivo, reavaliarDepoisDoRetorno } from "./retorno-segura-o-fluxo";
 import { triggerConfigSchema } from "./api-schemas";
+import { fluxoOcupaVaga } from "./agent-followup-gate";
 
 // O teto de ticks do relógio. O número mora em `custo-no-motor.ts` porque a
 // publicação também precisa dele (#2965): contar o caminho linear pelos mesmos
@@ -749,7 +750,17 @@ async function applyResult(
   events: EnrollmentEventRef[] = [],
   respostaParaGravar: string | null = null,
   contexto?: Record<string, unknown> | null,
+  fluxoInterno = false,
 ): Promise<void> {
+  // Fluxo só interno inscrito por gatilho automático nasce `dormente`
+  // (fora do índice anti-spam) e precisa CONTINUAR fora: voltar para
+  // `active` disputaria a vaga com a cadência que escreve para o contato e
+  // o passo interno adiaria até ela acabar. Mas o motor só PRESERVA o
+  // `dormente` de quem nasceu assim — nunca rebaixa um `active`: inscrição
+  // manual num fluxo de espera continua "Ativo" no dossiê e ocupando a
+  // vaga, como sempre foi (e2e followup-dossie).
+  const manterDormente = fluxoInterno && enrollment.status === "dormente";
+  const statusDeTrabalho = manterDormente ? ("dormente" as const) : ("active" as const);
   const { db, clock, enqueueJob } = deps;
   await db.assertServiceBoundary?.(enrollment);
 
@@ -891,7 +902,7 @@ async function applyResult(
       ) {
         await db.updateEnrollment(enrollment.id, enrollment.organization_id, {
           current_node_id: result.next_node_id,
-          status: "active",
+          status: statusDeTrabalho,
           next_eval_at: result.next_eval_at.toISOString(),
           steps_taken: enrollment.steps_taken + 1,
           claimed_until: null,
@@ -912,24 +923,28 @@ async function applyResult(
   switch (result.kind) {
     case "advance":
       patch.current_node_id = result.next_node_id;
-      patch.status = "active";
+      patch.status = statusDeTrabalho;
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "wait":
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = result.wake_status ?? "active";
+      patch.status = manterDormente ? "dormente" : (result.wake_status ?? "active");
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "recheck":
       // recheck = action turn in flight: stay on the node, stay active, look again after the
       // recheck delay. No enqueueJob (the whole point) — the in-flight turn owns the send.
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = "active";
+      patch.status = statusDeTrabalho;
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "enqueue_turn": {
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = result.wake_status;
+      // Turno que não envia (classify/plan_timing) em fluxo fora da vaga não
+      // pode acordar em `waiting_reply`/`active`: ocuparia a vaga e o índice
+      // recusaria o patch se a cadência de envio estiver viva no contato.
+      patch.status =
+        manterDormente && result.purpose !== "send_message" ? "dormente" : result.wake_status;
       // node.type narrado (union discriminada de FlowNode) — sem cast: dentro
       // do `if`, node.config já é o config do ai_classify de verdade.
       const graceMs =
@@ -1424,6 +1439,7 @@ async function processEnrollment(
     events,
     node.type === "match_reply" && wokeEarly ? (lastInboundBody ?? "").trim() || null : null,
     contexto,
+    !fluxoOcupaVaga(graph),
   );
 }
 

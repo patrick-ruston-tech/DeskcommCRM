@@ -156,8 +156,26 @@ describe("nó mover lead no funil (#2065)", () => {
     expect(c.eventos).toEqual([
       { event_type: "node_advanced", node_id: "n2", payload: { next_node_id: "fim" } },
     ]);
+    // Inscrição que já estava `active` não é rebaixada pelo motor: quem
+    // nasce fora da vaga é o fluxo interno inscrito por gatilho automático.
     expect(c.patches[0]).toMatchObject({ current_node_id: "fim", steps_taken: 1, status: "active" });
     expect(resumo.advanced).toBe(1);
+  });
+
+  it("inscrição interna que nasceu dormente avança dormente, sem disputar a vaga", async () => {
+    // O fluxo "lead novo → tarefa de ligar" nasce `dormente` pelo gatilho
+    // automático (fora do índice anti-spam) para não bloquear o D0 do mesmo
+    // funil. O motor precisa manter esse status a cada passo interno.
+    const c = cenario(
+      grafo(NO_TRIGGER, { id: "n2", type: "move_lead", config: { stage_id: ETAPA } }, NO_FIM),
+      [enrollment("n2", { status: "dormente" })],
+    );
+
+    const resumo = await runFollowupTick(c.deps);
+
+    expect(resumo.failed).toBe(0);
+    expect(c.chamadas.mover).toHaveLength(1);
+    expect(c.patches[0]).toMatchObject({ current_node_id: "fim", steps_taken: 1, status: "dormente" });
   });
 });
 

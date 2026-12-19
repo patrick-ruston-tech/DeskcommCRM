@@ -71,6 +71,17 @@ const GRAFO: FlowGraph = {
       config: { mode: "fixed", duration_ms: 86_400_000, immune_to_reply: true },
     },
     { id: "fim", type: "end", label: "Fim", position: { x: 0, y: 0 }, config: { outcome: "exhausted" } },
+    // O fluxo deste teste ENVIA ("retorno programado não pôde ser enviado"):
+    // o nó de envio fica fora do caminho espera→fim para isolar a mecânica
+    // da vaga. Sem nó de envio o grafo seria fluxo interno, que por regra
+    // nunca ocupa nem espera a vaga do contato.
+    {
+      id: "envio",
+      type: "action",
+      label: "Enviar retorno",
+      position: { x: 0, y: 0 },
+      config: { mode: "text", body: "Oi!" },
+    },
   ],
   edges: [{ id: "espera-fim", source: "espera", target: "fim", priority: 0, condition: { type: "always" } }],
 };

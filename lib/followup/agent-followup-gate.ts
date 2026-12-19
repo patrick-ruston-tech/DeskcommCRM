@@ -100,8 +100,47 @@ export function exigeAgente(kind: string): kind is GatilhoQueExigeAgente {
   return (GATILHOS_QUE_EXIGEM_AGENTE as readonly string[]).includes(kind);
 }
 
+/**
+ * O grafo conversa com o contato? Fluxo só de nós internos — tarefa,
+ * mover card, etiqueta, condição, espera — nunca escreve para ninguém nem
+ * espera resposta de ninguém.
+ *
+ * É esta a linha que separa quem ocupa a vaga anti-spam
+ * (`idx_followup_enrollments_one_live`, um follow-up vivo por contato) de
+ * quem não ocupa: a vaga existe para o contato não receber N sequências
+ * paralelas, e um fluxo que não envia não é uma sequência para o contato.
+ * Sem a distinção, o fluxo "lead novo → tarefa de ligar em 5 min" inscrevia
+ * primeiro e o fluxo D0 do mesmo funil era recusado em silêncio
+ * (`skipped_existing`) — lead novo sem a primeira mensagem, com a tela
+ * mostrando os dois fluxos Ativos (Macro, 19/12/2026).
+ */
+const NOS_INTERNOS = new Set([
+  "trigger",
+  "wait",
+  "condition",
+  "internal_task",
+  "move_lead",
+  "edit_lead_tag",
+  "end",
+]);
+
+export function fluxoOcupaVaga(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boolean {
+  // Lista branca, não lista negra: qualquer nó fora dos internos conversa
+  // com o contato de algum jeito — `action` envia, `match_reply` e
+  // `ai_classify` esperam a resposta dele (`waiting_reply`, que a
+  // reatividade acorda no inbound; fora da vaga perderiam o despertar),
+  // `collect` pergunta, `repeat` conta respostas. Nó novo nasce ocupando a
+  // vaga, que é o comportamento histórico.
+  return graph.nodes.some((n) => !NOS_INTERNOS.has(n.type));
+}
+
 /** Nó de gatilho do grafo publicado + se o fluxo precisa de um agente de IA. */
-export type NoDeGatilho = { id: string; pedeAgente: boolean };
+export type NoDeGatilho = {
+  id: string;
+  pedeAgente: boolean;
+  /** Ausente = ocupa (o padrão histórico); `false` só quando o grafo prova que é só interno. */
+  ocupaVaga?: boolean;
+};
 
 type NoDoGrafo = { id: string; type: string; config?: Record<string, unknown> };
 
@@ -120,7 +159,7 @@ export function fluxoPedeAgente(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boo
 export function noDeGatilhoDoGrafo(graph: { nodes: ReadonlyArray<NoDoGrafo> }): NoDeGatilho | null {
   const trigger = graph.nodes.find((n) => n.type === "trigger");
   if (!trigger) return null;
-  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph) };
+  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph), ocupaVaga: fluxoOcupaVaga(graph) };
 }
 
 /**

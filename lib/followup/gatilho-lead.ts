@@ -84,6 +84,8 @@ export interface GatilhoLeadDb {
     current_node_id: string;
     next_eval_at?: string;
     agent_id: string | null;
+    /** Fluxo só interno: nasce fora da vaga anti-spam (ver `fluxoOcupaVaga`). */
+    foraDaVaga?: boolean;
   }): Promise<{ inserted: boolean; id: string | null; reason?: "stale_origin" | "sem_canal" }>;
   insereEventoDoEnrollment(evento: {
     organization_id: string;
@@ -234,6 +236,7 @@ export async function aplicaGatilhoDeLead(
       lead_id: negocioId,
       current_node_id: noDeGatilho.id,
       agent_id: agentId,
+      foraDaVaga: noDeGatilho.ocupaVaga === false,
     });
     if (!inserted) {
       if (reason === "stale_origin") summary.skipped_stale_origin = (summary.skipped_stale_origin ?? 0) + 1;
@@ -328,13 +331,16 @@ export function createSupabaseGatilhoLeadDb(admin: SupabaseClient): GatilhoLeadD
     },
 
     async insereEnrollment(input) {
-      const { service_origin: _origin, event_id, ...values } = input;
+      const { service_origin: _origin, event_id, foraDaVaga, ...values } = input;
       // Doc 478: abrir o atendimento só para inscrever. Com um follow-up vivo o
       // índice `idx_followup_enrollments_one_live` recusaria o INSERT DEPOIS de
       // `fn_service_begin` já ter reaberto a conversa encerrada — conversa aberta
       // e nada inscrito. Pergunta antes; o 23505 abaixo segue cobrindo a corrida.
-      const vivos = await lerContatosComInscricaoViva(admin, input.organization_id, [input.contact_id]);
-      if (vivos.size > 0) return { inserted: false, id: null };
+      // Fluxo que não envia mensagem não disputa a vaga: nem pergunta por ela.
+      if (!foraDaVaga) {
+        const vivos = await lerContatosComInscricaoViva(admin, input.organization_id, [input.contact_id]);
+        if (vivos.size > 0) return { inserted: false, id: null };
+      }
       // #5501: a MESMA régua do irmão de etapa (e da inscrição manual): a
       // fronteira do evento quando ela serve, senão o atendimento é aberto aqui.
       const boundary = await fronteiraDoEnrollment(admin, {
@@ -345,7 +351,14 @@ export function createSupabaseGatilhoLeadDb(admin: SupabaseClient): GatilhoLeadD
       if (!boundary) return { inserted: false, id: null, reason: "sem_canal" };
       const { data, error } = await admin
         .from("followup_enrollments")
-        .insert({ ...values, conversation_id: boundary.conversation_id, service_boundary: boundary })
+        .insert({
+          ...values,
+          // `dormente` é o status com relógio fora do índice anti-spam; o motor
+          // mantém o fluxo sem envio nele até o fim (engine.ts).
+          ...(foraDaVaga ? { status: "dormente" } : {}),
+          conversation_id: boundary.conversation_id,
+          service_boundary: boundary,
+        })
         .select("id")
         .maybeSingle();
       if (error) {
