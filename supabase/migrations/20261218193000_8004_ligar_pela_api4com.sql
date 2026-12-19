@@ -47,6 +47,7 @@ comment on table public.telefonia_api4com is
 
 alter table public.telefonia_api4com enable row level security;
 revoke all on public.telefonia_api4com from anon, authenticated;
+grant select, insert, update, delete on public.telefonia_api4com to service_role;
 
 drop trigger if exists trg_telefonia_api4com_set_updated_at on public.telefonia_api4com;
 create trigger trg_telefonia_api4com_set_updated_at
@@ -75,6 +76,7 @@ alter table public.telefonia_ramais enable row level security;
 revoke all on public.telefonia_ramais from anon;
 revoke insert, update, delete, truncate on public.telefonia_ramais from authenticated;
 grant select on public.telefonia_ramais to authenticated;
+grant select, insert, update, delete on public.telefonia_ramais to service_role;
 
 drop policy if exists telefonia_ramais_select on public.telefonia_ramais;
 create policy telefonia_ramais_select on public.telefonia_ramais
