@@ -46,7 +46,7 @@ import { renderSystemPrompt } from "@/lib/ai/render-system-prompt";
 import { triggerHandoff } from "@/lib/ai/handoff/orchestrator";
 import { decidirElegibilidadeDaConversaViaSupabase } from "@/lib/ai/elegibilidade/consulta-supabase";
 import { ttlDaAutorizacaoMs } from "@/lib/ai/elegibilidade/gate";
-import { donoHumanoVetaIA, lerModoIaComDono } from "@/lib/ai/elegibilidade/ia-com-dono";
+import { donoHumanoVetaIA, iaComDonoAtiva } from "@/lib/ai/elegibilidade/ia-com-dono";
 import { checkG1, checkG3, checkG4Legal, checkG4Stage } from "@/lib/ai/handoff/triggers";
 import type {
   BotContext,
@@ -842,7 +842,9 @@ async function buildContext(input: BuildContextInput): Promise<GuardDecision> {
   // que o gate puro usa —, e não uma comparação local: duas cópias divergiriam
   // na primeira vez que alguém acrescentasse um caso, e o caso aqui é que o modo
   // vale só com dono humano de verdade e não fura nenhuma outra trava.
-  if (donoHumanoVetaIA({ assigneeKind: c.assignee_kind, iaComDono: lerModoIaComDono(c.metadata) })) {
+  // O modo ligado pela regra de presença (8011) conta aqui como pausado
+  // (`iaComDonoAtiva` sem dono = falha fechada): este caminho pré-engine não o atende.
+  if (donoHumanoVetaIA({ assigneeKind: c.assignee_kind, iaComDono: iaComDonoAtiva(c.metadata) })) {
     return skip("assigned_to_human");
   }
 

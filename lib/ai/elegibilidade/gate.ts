@@ -42,7 +42,7 @@ import { ehContatoDaEquipe } from "@/lib/contacts/tags-da-equipe";
 import { ehOperante } from "@/lib/organizacao/operante";
 import { tagsDaEquipeDaOrg, tagsInternasDaOrg } from "@/lib/schemas/settings";
 
-import { donoHumanoVetaIA, lerModoIaComDono } from "./ia-com-dono";
+import { donoHumanoVetaIA, iaComDonoAtiva } from "./ia-com-dono";
 
 /** Valores aceitos em `channel_sessions.metadata.ai_gate`. */
 export const AI_GATE_MODES = ["open", "allowlist"] as const;
@@ -323,6 +323,12 @@ export function montarEstadoDeElegibilidade(raw: {
    * conversa em que alguém ligou o modo.
    */
   metadataDaConversa: unknown;
+  /**
+   * `conversations.assigned_to_user_id`. Opcional: só o modo "IA com o dono"
+   * ligado PELA REGRA de presença (8011) o consulta — a marca vale para o dono
+   * que ela nomeia. Ausente, o modo automático conta como pausado (falha fechada).
+   */
+  assignedToUserId?: string | null;
   botSilencedUntil: Date | string | number | null | undefined;
   aiAuthorizedAt: Date | string | null | undefined;
   agora: Date;
@@ -347,7 +353,7 @@ export function montarEstadoDeElegibilidade(raw: {
     aiOptOut: raw.aiOptOut === true,
     botSilencedUntil: normalizarInstante(raw.botSilencedUntil),
     assigneeKind: raw.assigneeKind,
-    iaComDono: lerModoIaComDono(raw.metadataDaConversa),
+    iaComDono: iaComDonoAtiva(raw.metadataDaConversa, raw.assignedToUserId),
     aiAuthorizedAt: autorizadoEm instanceof Date ? autorizadoEm : null,
     preGoLiveAtivo: preGoLive,
     numeroDeTesteAutorizado:
