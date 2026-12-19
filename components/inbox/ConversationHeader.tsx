@@ -936,7 +936,7 @@ export function ConversationHeader({
             {modoAutomatico === null
               ? t("IA com o dono")
               : modoAutomatico.pausado
-                ? t("IA com o dono · pausada (você está online)")
+                ? t("IA com o dono · pausada (dono online)")
                 : t("IA com o dono · automática (dono ausente)")}
           </Badge>
         )}

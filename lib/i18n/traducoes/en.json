@@ -15398,6 +15398,6 @@
   "Não foi possível guardar o token do Kommo com segurança: a chave de cifra desta instalação não está ativa. Quem administra o servidor resolve rodando o update.sh, que gera e ativa a chave.": "The Kommo token could not be stored securely: this installation's encryption key is not active. The server administrator can fix it by running update.sh, which generates and activates the key.",
   "O Kommo avisou um lead, mas esta fonte não tem o token do Kommo dessa conta. Cole o subdomínio e o token de longa duração na fonte para os próximos entrarem.": "Kommo reported a lead, but this source does not have the Kommo token for that account. Paste the subdomain and the long-lived token in the source so the next ones come in.",
   "O Kommo avisou um lead, mas a busca do lead e do contato na API do Kommo não deu certo: o token pode ter sido revogado, o lead pode estar sem contato, ou o Kommo não respondeu.": "Kommo reported a lead, but fetching the lead and contact from the Kommo API failed: the token may have been revoked, the lead may have no contact, or Kommo did not respond.",
-  "IA com o dono · pausada (você está online)": "AI with the owner · paused (you are online)",
-  "IA com o dono · automática (dono ausente)": "AI with the owner · automatic (owner away)"
+  "IA com o dono · automática (dono ausente)": "AI with the owner · automatic (owner away)",
+  "IA com o dono · pausada (dono online)": "AI with the owner · paused (owner online)"
 }
