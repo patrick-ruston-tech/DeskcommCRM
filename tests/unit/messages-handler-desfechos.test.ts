@@ -176,6 +176,11 @@ describe('sendMessageHandler — os 6 desfechos do envio', () => {
       status: "failed",
       error_code: "pre_go_live",
     });
+    // Conversa encerrada com a marca ainda lá (pesquisa de satisfação): barrada.
+    expect(await enviar({ ...comMarca({}), status: "closed" }, ia)).toMatchObject({
+      status: "failed",
+      error_code: "pre_go_live",
+    });
     // Pausa antiga (dono voltou há mais que a tolerância): barrada.
     const pausaAntiga = new Date(Date.now() - 10 * 60_000).toISOString();
     expect(await enviar(comMarca({ pausado_em: pausaAntiga }), ia)).toMatchObject({

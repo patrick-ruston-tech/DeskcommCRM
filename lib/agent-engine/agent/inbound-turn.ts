@@ -3095,7 +3095,7 @@ async function executarTurnoDoAgente(
         conversationId: input.conversationId,
         agora: clock(),
         ttlMs: deps.knobs.allowlistTtlMs ?? ALLOWLIST_TTL_MS_PADRAO,
-        respostaAInbound: job?.kind === 'inbound_turn',
+        respostaAInbound: job ? eTurnoDeResposta(job) : false,
       });
       if (elegib !== null && !elegib.permite) {
         // TETO DO VISITANTE ANÔNIMO (Spec 36, F4): em vez de silêncio, o turno
@@ -9197,7 +9197,7 @@ export function createInboundTurnHandler(deps: InboundTurnDeps) {
         conversationId: payload.conversation_id,
         agora: deps.clock?.() ?? new Date(),
         ttlMs: deps.knobs.allowlistTtlMs ?? ALLOWLIST_TTL_MS_PADRAO,
-        respostaAInbound: job.kind === 'inbound_turn',
+        respostaAInbound: eTurnoDeResposta(job),
       });
       tetoDoAnonimo = elegib?.motivo === 'teto_do_visitante_anonimo';
       if (elegib !== null && !elegib.permite && !tetoDoAnonimo) {

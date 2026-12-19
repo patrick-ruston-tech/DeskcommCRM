@@ -238,13 +238,15 @@ export const TOLERANCIA_DA_PAUSA_NO_ENVIO_MS = 5 * 60 * 1000;
  */
 export function envioDaIaLiberadoNoCanalEmTeste(e: {
   ehIa: boolean;
+  /** Status da conversa: só `claimed`. A pesquisa de satisfação do encerramento sai como `ai_agent`. */
+  status: string | null | undefined;
   assigneeKind: string | null | undefined;
   assignedToUserId: string | null | undefined;
   metadata: unknown;
   orgSettings: unknown;
   agora: Date;
 }): boolean {
-  if (!e.ehIa || e.assigneeKind !== "user") return false;
+  if (!e.ehIa || e.status !== "claimed" || e.assigneeKind !== "user") return false;
   if (!regraLiberaCanalEmTeste(e.orgSettings)) return false;
   if (!modoAutomaticoDoDonoAtual(e.metadata, e.assignedToUserId)) return false;
   if (!lerModoAutomatico(e.metadata)?.pausado) return true;

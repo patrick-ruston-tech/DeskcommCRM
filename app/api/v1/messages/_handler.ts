@@ -1583,6 +1583,7 @@ export async function sendMessageHandler(
     }
     liberadaPelaRegraDePresenca = envioDaIaLiberadoNoCanalEmTeste({
       ehIa: true,
+      status: c.status,
       assigneeKind: c.assignee_kind,
       assignedToUserId: c.assigned_to_user_id,
       metadata: c.metadata,

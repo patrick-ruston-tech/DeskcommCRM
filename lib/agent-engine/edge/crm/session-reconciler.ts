@@ -727,6 +727,7 @@ export async function redriveQueued(
       const msgMeta = atual.message_metadata as Record<string, unknown> | null | undefined;
       const liberadaPelaRegraDePresenca = envioDaIaLiberadoNoCanalEmTeste({
         ehIa: typeof msgMeta?.ai_actor_id === 'string' && msgMeta.ai_actor_id.length > 0,
+        status: atual.conversation_status,
         assigneeKind: atual.assignee_kind,
         assignedToUserId: atual.assigned_to_user_id,
         metadata: atual.conversation_metadata,

@@ -6,7 +6,13 @@
  * O número NÃO fica liberado: conversa sem dono, reaberta, transferida ou
  * pausada volta a depender só da lista.
  */
-import { describe, expect, it } from "vitest";
+import type pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => {}) }));
+
+import { createLogger } from "@/lib/agent-engine/obs/logger";
+import { redriveQueued } from "@/lib/agent-engine/edge/crm/session-reconciler";
 
 import { decidirElegibilidade, montarEstadoDeElegibilidade } from "@/lib/ai/elegibilidade/gate";
 import {
@@ -118,6 +124,7 @@ describe("o envio (sink) e a leitura do interruptor", () => {
 describe("envioDaIaLiberadoNoCanalEmTeste (sink e resgate)", () => {
   const base = {
     ehIa: true,
+    status: "claimed",
     assigneeKind: "user",
     assignedToUserId: DONA,
     metadata: auto(),
@@ -126,6 +133,10 @@ describe("envioDaIaLiberadoNoCanalEmTeste (sink e resgate)", () => {
   };
   it("IA, marca do dono atual, interruptor ligado: libera", () => {
     expect(envioDaIaLiberadoNoCanalEmTeste(base)).toBe(true);
+  });
+  it("conversa encerrada (pesquisa de satisfação) não passa", () => {
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, status: "closed" })).toBe(false);
+    expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, status: null })).toBe(false);
   });
   it("quem não é a IA não passa", () => {
     expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, ehIa: false })).toBe(false);
@@ -140,5 +151,89 @@ describe("envioDaIaLiberadoNoCanalEmTeste (sink e resgate)", () => {
     expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, assignedToUserId: OUTRA })).toBe(false);
     expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, assigneeKind: "agent" })).toBe(false);
     expect(envioDaIaLiberadoNoCanalEmTeste({ ...base, orgSettings: {} })).toBe(false);
+  });
+});
+
+describe("resgate do watchdog (redriveQueued) no canal em teste", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function resgatar(messageMetadata: Record<string, unknown>, status = "claimed") {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ id: { id: "3EB0REDRIVE" } }), { status: 200 }));
+    const updates: Array<{ sql: string; params: unknown[] }> = [];
+    const pool = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (/count\(\*\)/i.test(sql)) return { rows: [{ n: "0" }] };
+        if (/select\s+m\.id/i.test(sql)) {
+          return {
+            rows: [
+              {
+                id: "m-ia",
+                organization_id: "org-1",
+                conversation_id: "conv-1",
+                contact_id: "contact-1",
+                body: "resposta",
+                sent_via: "ai",
+                waha_session_name: "default",
+                wa_identity: null,
+                wa_lid: null,
+                phone_number: "+5547999990000",
+                is_group: false,
+                group_chat_id: null,
+              },
+            ],
+          };
+        }
+        if (/select\s+s\.metadata/i.test(sql)) {
+          return {
+            rows: [
+              {
+                metadata: { ai_gate: "allowlist", ai_gate_mode: "pre_go_live", ai_test_phone_numbers: [] },
+                phone_number: "+5547999990000",
+                operante: true,
+                conversation_status: status,
+                message_metadata: messageMetadata,
+                conversation_metadata: auto(),
+                assignee_kind: "user",
+                assigned_to_user_id: DONA,
+                org_settings: LIGADA,
+              },
+            ],
+          };
+        }
+        if (/update\s+messages/i.test(sql)) {
+          updates.push({ sql, params });
+          return { rows: [{ id: "m-ia" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const reenviadas = await redriveQueued(
+      pool as unknown as pg.Pool,
+      {
+        wahaBaseUrl: "http://127.0.0.1:9999",
+        wahaApiKey: "k",
+        intervalMs: 1,
+        redriveMinAgeMs: 0,
+        redriveBatchSize: 10,
+        redriveSpacingMs: 0,
+      },
+      createLogger(),
+    );
+    const barrada = updates.some((u) => u.sql.includes("pre_go_live"));
+    return { reenviadas, barrada, enviou: fetchSpy.mock.calls.length > 0 };
+  }
+
+  it("fala da IA (ai_actor_id) com a marca do dono: reenvia", async () => {
+    expect(await resgatar({ ai_actor_id: "agente-1" })).toMatchObject({ reenviadas: 1, barrada: false, enviou: true });
+  });
+
+  it("automação (sem ai_actor_id) com a mesma marca: failed pre_go_live", async () => {
+    expect(await resgatar({})).toMatchObject({ reenviadas: 0, barrada: true, enviou: false });
+  });
+
+  it("conversa fora de atendimento (sem claimed): failed pre_go_live", async () => {
+    expect(await resgatar({ ai_actor_id: "agente-1" }, "open")).toMatchObject({ barrada: true, enviou: false });
   });
 });
