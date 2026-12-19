@@ -159,7 +159,7 @@ export function fluxoPedeAgente(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boo
 export function noDeGatilhoDoGrafo(graph: { nodes: ReadonlyArray<NoDoGrafo> }): NoDeGatilho | null {
   const trigger = graph.nodes.find((n) => n.type === "trigger");
   if (!trigger) return null;
-  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph), ocupaVaga: fluxoEnviaMensagem(graph) };
+  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph), ocupaVaga: fluxoOcupaVaga(graph) };
 }
 
 /**
