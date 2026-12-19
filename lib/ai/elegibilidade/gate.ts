@@ -42,7 +42,7 @@ import { ehContatoDaEquipe } from "@/lib/contacts/tags-da-equipe";
 import { ehOperante } from "@/lib/organizacao/operante";
 import { tagsDaEquipeDaOrg, tagsInternasDaOrg } from "@/lib/schemas/settings";
 
-import { donoHumanoVetaIA, iaComDonoAtiva } from "./ia-com-dono";
+import { donoHumanoVetaIA, iaComDonoAtiva, modoAutomaticoAtivo, regraLiberaCanalEmTeste } from "./ia-com-dono";
 
 /** Valores aceitos em `channel_sessions.metadata.ai_gate`. */
 export const AI_GATE_MODES = ["open", "allowlist"] as const;
@@ -110,6 +110,13 @@ export interface EstadoDeElegibilidade {
    * pré-engine usa.
    */
   iaComDono: boolean;
+  /**
+   * A IA com o dono AUTOMÁTICA (regra de presença, 8011) está ativa nesta
+   * conversa E a organização ligou `libera_canal_em_teste`: no pre_go_live, isso
+   * autoriza a IA sem a lista de testadores — só nesta conversa, só enquanto o
+   * dono da marca for o dono dela e estiver ausente. Opcional: ausente = `false`.
+   */
+  iaComDonoAutomaticaNoCanalEmTeste?: boolean;
   /** `contacts.ai_authorized_at`. `null` = nunca autorizado. */
   aiAuthorizedAt: Date | null;
   /** O allowlist representa o período de teste deste canal. */
@@ -145,6 +152,7 @@ export type MotivoDeElegibilidade =
   | "teto_do_visitante_anonimo"
   | "fora_da_lista_de_teste"
   | "numero_de_teste"
+  | "ia_com_dono_automatica"
   | "sem_autorizacao"
   | "autorizacao_expirada"
   | "autorizado";
@@ -238,9 +246,16 @@ export function decidirElegibilidade(e: EstadoDeElegibilidade): DecisaoDeElegibi
   // global do contato pode ter vindo de campanha/automação e não pode furar a
   // promessa de que o número ainda está fechado ao público.
   if (e.preGoLiveAtivo) {
-    return e.numeroDeTesteAutorizado
-      ? { permite: true, motivo: "numero_de_teste", bloqueioPorAllowlist: false }
-      : { permite: false, motivo: "fora_da_lista_de_teste", bloqueioPorAllowlist: true };
+    if (e.numeroDeTesteAutorizado) {
+      return { permite: true, motivo: "numero_de_teste", bloqueioPorAllowlist: false };
+    }
+    // A regra de presença (8011), quando a organização a deixa valer no canal em
+    // teste: autoriza ESTA conversa enquanto o dono dela está ausente — sem abrir
+    // o número para conversas sem dono (reabertas, transferidas, devolvidas).
+    if (e.iaComDonoAutomaticaNoCanalEmTeste === true) {
+      return { permite: true, motivo: "ia_com_dono_automatica", bloqueioPorAllowlist: false };
+    }
+    return { permite: false, motivo: "fora_da_lista_de_teste", bloqueioPorAllowlist: true };
   }
 
   // modo 'allowlist': exige condição positiva.
@@ -335,6 +350,12 @@ export function montarEstadoDeElegibilidade(raw: {
   ttlMs: number;
   /** Teto do anônimo já lido pelos loaders (F4). Ausente = não se aplica. */
   tetoDoAnonimo?: EstadoDeElegibilidade["tetoDoAnonimo"];
+  /**
+   * A pergunta é sobre RESPONDER uma mensagem que o cliente mandou (drain e
+   * turno de inbound)? Só aí a IA com o dono automática vale no canal em teste.
+   * Caminhos proativos (follow-up, automação, retomada) não passam: ausente = não.
+   */
+  respostaAInbound?: boolean;
 }): EstadoDeElegibilidade {
   const autorizadoEm = normalizarInstante(raw.aiAuthorizedAt);
   const modo = lerModoDoGate(raw.aiGate);
@@ -354,6 +375,11 @@ export function montarEstadoDeElegibilidade(raw: {
     botSilencedUntil: normalizarInstante(raw.botSilencedUntil),
     assigneeKind: raw.assigneeKind,
     iaComDono: iaComDonoAtiva(raw.metadataDaConversa, raw.assignedToUserId),
+    iaComDonoAutomaticaNoCanalEmTeste:
+      raw.respostaAInbound === true &&
+      raw.assigneeKind === "user" &&
+      regraLiberaCanalEmTeste(raw.orgSettings) &&
+      modoAutomaticoAtivo(raw.metadataDaConversa, raw.assignedToUserId),
     aiAuthorizedAt: autorizadoEm instanceof Date ? autorizadoEm : null,
     preGoLiveAtivo: preGoLive,
     numeroDeTesteAutorizado:

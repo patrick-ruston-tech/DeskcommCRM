@@ -31,7 +31,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ApiError } from "@/lib/api/types";
 import { decidirPreGoLiveDoCanalViaSupabase } from "@/lib/ai/elegibilidade/consulta-pre-go-live";
-import { lerModoAutomatico, lerModoIaComDono } from "@/lib/ai/elegibilidade/ia-com-dono";
+import {
+  envioDaIaLiberadoNoCanalEmTeste,
+  lerModoAutomatico,
+  lerModoIaComDono,
+  modoAutomaticoDoDonoAtual,
+} from "@/lib/ai/elegibilidade/ia-com-dono";
 import { pausarIaComDonoDoDono } from "@/lib/atendimento/ia-com-dono-ausente";
 import type { Actor, HandlerCtx } from "@/lib/api/handlers/types";
 import { audit, isServiceRoleConfigured } from "@/lib/audit";
@@ -1552,7 +1557,40 @@ export async function sendMessageHandler(
     contactPhoneNumber: c.contacts?.phone_number ?? "",
     contactSocialIdentity: c.contacts?.social_identity ?? null,
   }).catch(() => ({ permite: false, motivo: "pre_go_live_indisponivel" }));
-  if (acessoAtual && !acessoAtual.permite) {
+  // A regra "IA com o dono quando o dono sai" (8011), quando a organização a
+  // deixa valer no canal em teste: a RESPOSTA DA IA numa conversa com a marca
+  // automática do dono atual sai como no gate — só ela. Automação, mensagem
+  // agendada e integração seguem barradas pela lista (`ehIa`).
+  let liberadaPelaRegraDePresenca = false;
+  if (
+    acessoAtual &&
+    !acessoAtual.permite &&
+    acessoAtual.motivo === "fora_da_lista_de_teste" &&
+    ctx.actor.type === "ai_agent" &&
+    modoAutomaticoDoDonoAtual(c.metadata, c.assigned_to_user_id)
+  ) {
+    const { data: org, error: erroOrg } = await supabase
+      .from("organizations")
+      .select("settings")
+      .eq("id", ctx.organization_id)
+      .maybeSingle();
+    if (erroOrg) {
+      logger.warn("ia-com-dono-ausente: configuração não lida no envio — segue barrado pela lista", {
+        organization_id: ctx.organization_id,
+        conversation_id: c.id,
+        erro: erroOrg.message,
+      });
+    }
+    liberadaPelaRegraDePresenca = envioDaIaLiberadoNoCanalEmTeste({
+      ehIa: true,
+      assigneeKind: c.assignee_kind,
+      assignedToUserId: c.assigned_to_user_id,
+      metadata: c.metadata,
+      orgSettings: (org as { settings?: unknown } | null)?.settings,
+      agora: new Date(),
+    });
+  }
+  if (acessoAtual && !acessoAtual.permite && !liberadaPelaRegraDePresenca) {
     const { data: updated, error } = await supabase.from("messages").update({
       status: "failed",
       error_code: acessoAtual.motivo === "pre_go_live_indisponivel" ? "pre_go_live_indisponivel" : "pre_go_live",

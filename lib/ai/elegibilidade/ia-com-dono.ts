@@ -179,3 +179,77 @@ export function iaComDonoAtiva(metadata: unknown, assignedToUserId?: string | nu
   if (assignedToUserId === undefined) return false;
   return auto.donoUserId !== null && auto.donoUserId === assignedToUserId;
 }
+
+/**
+ * O canal em TESTE (pre_go_live) aceita a IA com o dono AUTOMÁTICA sem a lista
+ * de testadores? (opção "C" da Macro, 18/12)
+ *
+ * A lista de teste é por NÚMERO e libera a IA em qualquer conversa sem dono
+ * humano — inclusive a que reabre sem dono, a transferida e a devolvida. Para
+ * a regra de presença valer num canal ainda fechado ao público sem abrir o
+ * número para tudo isso, a organização liga
+ * `settings.atendimento.ia_com_dono_ausente.libera_canal_em_teste = true`: aí o
+ * modo automático ATIVO (dono ausente, marca do dono atual, sem pausa) conta
+ * como autorização positiva NAQUELA conversa e só nela. Saiu das mãos do dono,
+ * pausou ou a regra desligou: volta a valer só a lista.
+ *
+ * Lido aqui (pura, sem dependência) e não em `lib/atendimento/ia-com-dono-ausente`
+ * porque o gate não pode importar logger nem roteamento.
+ */
+export function regraLiberaCanalEmTeste(orgSettings: unknown): boolean {
+  if (!orgSettings || typeof orgSettings !== "object" || Array.isArray(orgSettings)) return false;
+  const at = (orgSettings as Record<string, unknown>).atendimento;
+  if (!at || typeof at !== "object" || Array.isArray(at)) return false;
+  const c = (at as Record<string, unknown>).ia_com_dono_ausente;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return false;
+  const cfg = c as Record<string, unknown>;
+  return cfg.ativo === true && cfg.libera_canal_em_teste === true;
+}
+
+/** O modo automático está ATIVO nesta conversa (não só ligado à mão)? */
+export function modoAutomaticoAtivo(metadata: unknown, assignedToUserId?: string | null): boolean {
+  return lerModoAutomatico(metadata) !== null && iaComDonoAtiva(metadata, assignedToUserId);
+}
+
+/**
+ * A marca automática é do dono atual (pausada ou não)? Pré-filtro barato do
+ * sink: só então vale ler a configuração da organização.
+ */
+export function modoAutomaticoDoDonoAtual(metadata: unknown, assignedToUserId: string | null | undefined): boolean {
+  if (!lerModoIaComDono(metadata)) return false;
+  const auto = lerModoAutomatico(metadata);
+  return auto !== null && auto.donoUserId !== null && auto.donoUserId === (assignedToUserId ?? null);
+}
+
+/** Tolerância da pausa NO ENVIO: o turno que já estava saindo quando o dono voltou termina. */
+export const TOLERANCIA_DA_PAUSA_NO_ENVIO_MS = 5 * 60 * 1000;
+
+/**
+ * No ENVIO (o sink do pre_go_live em `app/api/v1/messages/_handler.ts` e o
+ * resgate do watchdog): esta mensagem DA IA pode sair num canal em teste fora
+ * da lista, pela regra de presença?
+ *
+ *   - só fala da IA (`ehIa`): automação, mensagem agendada e integração seguem
+ *     barradas pela lista — a exceção é da resposta da IA, não do número;
+ *   - só com a marca automática DO DONO ATUAL e a organização com
+ *     `libera_canal_em_teste`;
+ *   - pausada (o dono voltou): só nos primeiros minutos, para o turno que já
+ *     estava saindo terminar. Turno NOVO quem barra é o gate.
+ */
+export function envioDaIaLiberadoNoCanalEmTeste(e: {
+  ehIa: boolean;
+  assigneeKind: string | null | undefined;
+  assignedToUserId: string | null | undefined;
+  metadata: unknown;
+  orgSettings: unknown;
+  agora: Date;
+}): boolean {
+  if (!e.ehIa || e.assigneeKind !== "user") return false;
+  if (!regraLiberaCanalEmTeste(e.orgSettings)) return false;
+  if (!modoAutomaticoDoDonoAtual(e.metadata, e.assignedToUserId)) return false;
+  if (!lerModoAutomatico(e.metadata)?.pausado) return true;
+  const bruto = (e.metadata as Record<string, Record<string, unknown>>)[CHAVE_DA_IA_COM_DONO_AUTOMATICA]?.pausado_em;
+  const pausadoEm = typeof bruto === "string" ? new Date(bruto).getTime() : NaN;
+  if (Number.isNaN(pausadoEm)) return false;
+  return e.agora.getTime() - pausadoEm <= TOLERANCIA_DA_PAUSA_NO_ENVIO_MS;
+}
