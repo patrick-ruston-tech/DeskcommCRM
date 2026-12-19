@@ -82,6 +82,7 @@ import { renderizarTextoDeFollowup } from "@/lib/automation/texto-do-followup";
 import type { EventRow } from "@/lib/event-log/dispatcher";
 import { quandoDoRetornoVivo, reavaliarDepoisDoRetorno } from "./retorno-segura-o-fluxo";
 import { triggerConfigSchema } from "./api-schemas";
+import { fluxoEnviaMensagem } from "./agent-followup-gate";
 
 // O teto de ticks do relógio. O número mora em `custo-no-motor.ts` porque a
 // publicação também precisa dele (#2965): contar o caminho linear pelos mesmos
@@ -749,7 +750,13 @@ async function applyResult(
   events: EnrollmentEventRef[] = [],
   respostaParaGravar: string | null = null,
   contexto?: Record<string, unknown> | null,
+  foraDaVaga = false,
 ): Promise<void> {
+  // Fluxo sem nó de envio nasce `dormente` (fora do índice anti-spam) e
+  // precisa CONTINUAR fora: voltar para `active` disputaria a vaga com a
+  // cadência que escreve para o contato e o passo interno adiaria até ela
+  // acabar. Quem decide é o grafo, não o status de entrada.
+  const statusDeTrabalho = foraDaVaga ? ("dormente" as const) : ("active" as const);
   const { db, clock, enqueueJob } = deps;
   await db.assertServiceBoundary?.(enrollment);
 
@@ -891,7 +898,7 @@ async function applyResult(
       ) {
         await db.updateEnrollment(enrollment.id, enrollment.organization_id, {
           current_node_id: result.next_node_id,
-          status: "active",
+          status: statusDeTrabalho,
           next_eval_at: result.next_eval_at.toISOString(),
           steps_taken: enrollment.steps_taken + 1,
           claimed_until: null,
@@ -912,19 +919,19 @@ async function applyResult(
   switch (result.kind) {
     case "advance":
       patch.current_node_id = result.next_node_id;
-      patch.status = "active";
+      patch.status = statusDeTrabalho;
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "wait":
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = result.wake_status ?? "active";
+      patch.status = foraDaVaga ? "dormente" : (result.wake_status ?? "active");
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "recheck":
       // recheck = action turn in flight: stay on the node, stay active, look again after the
       // recheck delay. No enqueueJob (the whole point) — the in-flight turn owns the send.
       patch.current_node_id = enrollment.current_node_id;
-      patch.status = "active";
+      patch.status = statusDeTrabalho;
       patch.next_eval_at = result.next_eval_at.toISOString();
       break;
     case "enqueue_turn": {
@@ -1424,6 +1431,7 @@ async function processEnrollment(
     events,
     node.type === "match_reply" && wokeEarly ? (lastInboundBody ?? "").trim() || null : null,
     contexto,
+    !fluxoEnviaMensagem(graph),
   );
 }
 

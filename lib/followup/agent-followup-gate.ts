@@ -100,8 +100,31 @@ export function exigeAgente(kind: string): kind is GatilhoQueExigeAgente {
   return (GATILHOS_QUE_EXIGEM_AGENTE as readonly string[]).includes(kind);
 }
 
+/**
+ * O grafo ENVIA mensagem ao contato? Nó `action` é o único que fala com o
+ * cliente (texto fixo, IA ou template). Fluxo sem `action` — só tarefa
+ * interna, mover card, etiqueta, espera — nunca escreve para ninguém.
+ *
+ * É esta a linha que separa quem ocupa a vaga anti-spam
+ * (`idx_followup_enrollments_one_live`, um follow-up vivo por contato) de
+ * quem não ocupa: a vaga existe para o contato não receber N sequências
+ * paralelas, e um fluxo que não envia não é uma sequência para o contato.
+ * Sem a distinção, o fluxo "lead novo → tarefa de ligar em 5 min" inscrevia
+ * primeiro e o fluxo D0 do mesmo funil era recusado em silêncio
+ * (`skipped_existing`) — lead novo sem a primeira mensagem, com a tela
+ * mostrando os dois fluxos Ativos (Macro, 19/12/2026).
+ */
+export function fluxoEnviaMensagem(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boolean {
+  return graph.nodes.some((n) => n.type === "action");
+}
+
 /** Nó de gatilho do grafo publicado + se o fluxo precisa de um agente de IA. */
-export type NoDeGatilho = { id: string; pedeAgente: boolean };
+export type NoDeGatilho = {
+  id: string;
+  pedeAgente: boolean;
+  /** Ausente = envia (o padrão histórico); `false` só quando o grafo prova que não envia. */
+  enviaMensagem?: boolean;
+};
 
 type NoDoGrafo = { id: string; type: string; config?: Record<string, unknown> };
 
@@ -120,7 +143,7 @@ export function fluxoPedeAgente(graph: { nodes: ReadonlyArray<NoDoGrafo> }): boo
 export function noDeGatilhoDoGrafo(graph: { nodes: ReadonlyArray<NoDoGrafo> }): NoDeGatilho | null {
   const trigger = graph.nodes.find((n) => n.type === "trigger");
   if (!trigger) return null;
-  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph) };
+  return { id: trigger.id, pedeAgente: fluxoPedeAgente(graph), enviaMensagem: fluxoEnviaMensagem(graph) };
 }
 
 /**

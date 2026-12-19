@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 
 import {
   agenteDoGatilhoAutomatico,
+  fluxoEnviaMensagem,
   fluxoPedeAgente,
   isPointerEnabledForAutomaticTrigger,
   noDeGatilhoDoGrafo,
@@ -115,7 +116,20 @@ describe("noDeGatilhoDoGrafo", () => {
           { id: "a1", type: "action", config: { mode: "text" } },
         ],
       }),
-    ).toEqual({ id: "t1", pedeAgente: false });
+    ).toEqual({ id: "t1", pedeAgente: false, enviaMensagem: true });
+  });
+
+  it("fluxo só de tarefa interna não envia mensagem", () => {
+    const grafo = {
+      nodes: [
+        { id: "t1", type: "trigger" },
+        { id: "w1", type: "wait", config: { mode: "fixed" } },
+        { id: "i1", type: "internal_task" },
+        { id: "e1", type: "end" },
+      ],
+    };
+    expect(fluxoEnviaMensagem(grafo)).toBe(false);
+    expect(noDeGatilhoDoGrafo(grafo)).toEqual({ id: "t1", pedeAgente: false, enviaMensagem: false });
   });
 
   it("sem trigger devolve null", () => {
