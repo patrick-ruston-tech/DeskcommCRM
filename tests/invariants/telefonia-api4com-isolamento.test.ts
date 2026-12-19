@@ -40,8 +40,8 @@ describe("telefonia (8004): conta API4COM e ramais", () => {
   it("mesmo com GRANT de leitura reintroduzido, a RLS não mostra a conta de nenhuma organização", () => {
     const out = sql(`${inicio}
       insert into public.telefonia_api4com (organization_id, token_encrypted, token_iv, token_tag, token_last4)
-        values ('${GOV_ORG}', '\x00', '\x00', '\x00', '0000'),
-               ('${OUTRA_ORG}', '\x00', '\x00', '\x00', '1111');
+        values ('${GOV_ORG}', decode('00', 'hex'), decode('00', 'hex'), decode('00', 'hex'), '0000'),
+               ('${OUTRA_ORG}', decode('00', 'hex'), decode('00', 'hex'), decode('00', 'hex'), '1111');
       grant select on public.telefonia_api4com to authenticated;
       ${comoAdmin}
       select 'visiveis:' || count(*) from public.telefonia_api4com;
