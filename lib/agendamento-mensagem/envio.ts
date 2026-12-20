@@ -78,6 +78,9 @@ export async function encaminharAgendamento(admin: SupabaseClient, ag: Agendamen
       organization_id: ag.organization_id,
       serviceBoundary: boundary,
       actor: { type: "webhook_source", id: chave },
+      // Quem agendou ESCREVEU a mensagem: ela conta como resposta humana para a
+      // leitura (marca como lida ao sair), sem pausar a IA (decisão de 19/12).
+      escritaPorPessoa: Boolean(ag.created_by_user_id),
       // O id da mensagem é o da ocorrência: se a rodada cair depois do envio e
       // antes de gravar o desfecho, a próxima reencontra a MESMA linha em vez de
       // mandar de novo (o handler devolve a linha já enviada no 23505).

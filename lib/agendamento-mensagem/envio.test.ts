@@ -172,6 +172,16 @@ describe("scheduled messages and connection lookup failures", () => {
     },
   );
 
+  // 19/12 (8012): quem agendou ESCREVEU a mensagem — ela marca como lida ao
+  // sair, como resposta humana, mas sem "em nome de" (que pausaria a IA).
+  it("⭐ a mensagem agendada sai marcada como escrita por pessoa, sem 'em nome de'", async () => {
+    const response = await tick();
+    expect(response.status).toBe(200);
+    const ctx = vi.mocked(sendMessageHandler).mock.calls[0]![1];
+    expect(ctx).toMatchObject({ escritaPorPessoa: true, actor: { type: "webhook_source" } });
+    expect(ctx.onBehalfOf).toBeUndefined();
+  });
+
   it("still cancels a confirmed disconnected session under the cancel policy", async () => {
     sessionStatus = "STOPPED";
     expect((await tick()).status).toBe(200);

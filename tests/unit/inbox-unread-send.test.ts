@@ -164,6 +164,23 @@ describe("sendMessageHandler — unread zera ao responder", () => {
     expect(patch).not.toHaveProperty("unread_count_for_assignee");
   });
 
+  it("⭐ mensagem escrita por pessoa (agendada) marca como lida, sem pausar a IA", async () => {
+    vi.stubEnv("WAHA_API_BASE_URL", "http://localhost:3030");
+    vi.stubEnv("WAHA_API_KEY", "hash123");
+    const { supabase, capturas } = conversaComNaoLidas();
+
+    await sendMessageHandler(
+      supabase,
+      { organization_id: ORG, actor: { type: "webhook_source", id: "scheduled:ag-1" }, escritaPorPessoa: true, requestId: "req-5" },
+      { conversation_id: CONV, type: "text", body: "lembrete" } as SendMessageInput,
+    );
+
+    const patch = capturas.patches.conversations?.at(-1);
+    expect(patch).toMatchObject({ unread_count_for_assignee: 0, last_outbound_at: expect.any(String) });
+    // Os efeitos da resposta HUMANA de quem está ali (pausar a IA) não vêm junto.
+    expect(patch).not.toHaveProperty("bot_silenced_until");
+  });
+
   it("⭐ envio de integração/automação (token sem 'em nome de') NÃO marca como lida", async () => {
     vi.stubEnv("WAHA_API_BASE_URL", "http://localhost:3030");
     vi.stubEnv("WAHA_API_KEY", "hash123");

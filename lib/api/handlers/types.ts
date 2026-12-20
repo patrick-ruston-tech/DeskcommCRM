@@ -187,6 +187,15 @@ export interface HandlerCtx {
    * `messages:institutional` para envio sem efeitos colaterais no atendimento.
    */
   dispatchMode?: "institutional";
+  /**
+   * LIDA SÓ COM RESPOSTA HUMANA (18/12). A mensagem foi ESCRITA por uma pessoa,
+   * mas sai por um caminho automático — hoje, a mensagem agendada
+   * (`lib/agendamento-mensagem/envio.ts`). Marca a conversa como lida quando sai,
+   * SEM os outros efeitos da resposta humana (pausar a IA, carimbar quem
+   * respondeu), que pertencem a quem está ali na hora. Só o ingresso interno
+   * preenche; nenhuma rota pública repassa isto.
+   */
+  escritaPorPessoa?: boolean;
   requestId: string;
   /**
    * Idioma de quem chamou, só quando é um usuário humano de verdade — as

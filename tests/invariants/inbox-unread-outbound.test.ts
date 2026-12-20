@@ -49,6 +49,25 @@ describe("fn_mark_conversation_message — unread reflete pendência real", () =
     expect(unreadOf(CONV)).toBe(0);
   });
 
+  // 8012 (18/12): a saída que NÃO é de gente (eco de fala da IA/automação no
+  // Zernio e nos grupos) carimba sem zerar — no MESMO UPDATE, sob a mesma trava.
+  it("saída com p_conta_como_leitura=false carimba e NÃO zera", () => {
+    sql(`select public.fn_mark_conversation_message('${CONV}', 'inbound', 'oi de novo', now());`);
+    sql(`select public.fn_mark_conversation_message('${CONV}', 'inbound', 'alguém?', now());`);
+    const antesSaida = sql(`select last_outbound_at from public.conversations where id = '${CONV}';`);
+    sql(
+      `select public.fn_mark_conversation_message_leitura('${CONV}', 'outbound', 'resposta da IA', now() + interval '1 second', false);`,
+    );
+    expect(unreadOf(CONV)).toBe(2);
+    const depoisSaida = sql(`select last_outbound_at from public.conversations where id = '${CONV}';`);
+    expect(depoisSaida).not.toBe(antesSaida);
+  });
+
+  it("a de 4 args segue zerando na saída (repasse com true)", () => {
+    sql(`select public.fn_mark_conversation_message('${CONV}', 'outbound', 'resposta humana', now() + interval '2 seconds');`);
+    expect(unreadOf(CONV)).toBe(0);
+  });
+
   it("novo inbound após resposta ⇒ unread = 1 (não herda acumulado anterior)", () => {
     sql(
       `select public.fn_mark_conversation_message('${CONV}', 'inbound', 'obrigada', now());`,

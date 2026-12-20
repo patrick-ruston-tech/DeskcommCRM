@@ -22,7 +22,8 @@ import {
  *    MESMA transação da mudança de assigned_to_user_id;
  *  - claim duplicado perde o optimistic lock (0 rows → rota devolve 409) e NÃO
  *    gera evento duplicado;
- *  - transferência re-zera unread_count_for_assignee (acceptance 5);
+ *  - transferência NÃO marca como lida (8012, 18/12): as não lidas chegam a
+ *    quem recebe — antes a transferência zerava e o lead se perdia;
  *  - a tabela é append-only (sem policy de UPDATE/DELETE — família
  *    api_audit_log).
  */
@@ -90,7 +91,7 @@ describe("eixo 3 — G3-01: eventos de atribuição", () => {
     expect(eventCount(`reason = 'claim'`)).toBe(1);
   });
 
-  it("transfer é imediata (G1-06d), grava evento from→to e re-zera unread_count_for_assignee", () => {
+  it("transfer é imediata (G1-06d), grava evento from→to e mantém as não lidas (8012)", () => {
     // Simula não-lidas acumuladas do dono atual antes da transferência.
     sql(`update public.conversations set unread_count_for_assignee = 5 where id = '${CAE_CONV}';`);
 
@@ -110,7 +111,7 @@ describe("eixo 3 — G3-01: eventos de atribuição", () => {
            from public.conversations where id = '${CAE_CONV}';`,
       ),
     );
-    expect(state).toBe(`0|${GOV_AGENT_B}`);
+    expect(state).toBe(`5|${GOV_AGENT_B}`);
   });
 
   it("release grava evento reason='release' e devolve a conversa à fila", () => {
