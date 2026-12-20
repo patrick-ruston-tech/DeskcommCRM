@@ -164,21 +164,53 @@ describe("sendMessageHandler — unread zera ao responder", () => {
     expect(patch).not.toHaveProperty("unread_count_for_assignee");
   });
 
-  it("⭐ mensagem escrita por pessoa (agendada) marca como lida, sem pausar a IA", async () => {
+  function agendada(lastInbound: string | null) {
+    return criarDubleDoHandler({
+      conversation: {
+        id: CONV,
+        organization_id: ORG,
+        contact_id: CONTACT,
+        channel_session_id: SESSION,
+        is_group: false,
+        group_chat_id: null,
+        unread_count_for_assignee: 3,
+        last_inbound_at: lastInbound,
+        contacts: { phone_number: "+5531999998888", wa_identity: null, is_blocked: false },
+        channel_sessions: { provider: "waha", waha_session_name: "default", status: "WORKING", archived_at: null },
+      },
+    });
+  }
+  const ESCRITA_EM = "2026-12-19T10:00:00.000Z";
+  const ctxAgendada = {
+    organization_id: ORG,
+    actor: { type: "webhook_source" as const, id: "scheduled:ag-1" },
+    escritaPorPessoaEm: ESCRITA_EM,
+    requestId: "req-5",
+  };
+
+  it("⭐ agendada: o lead NÃO escreveu depois do agendamento → marca como lida, sem pausar a IA", async () => {
     vi.stubEnv("WAHA_API_BASE_URL", "http://localhost:3030");
     vi.stubEnv("WAHA_API_KEY", "hash123");
-    const { supabase, capturas } = conversaComNaoLidas();
+    const { supabase, capturas } = agendada("2026-12-19T09:00:00.000Z");
 
-    await sendMessageHandler(
-      supabase,
-      { organization_id: ORG, actor: { type: "webhook_source", id: "scheduled:ag-1" }, escritaPorPessoa: true, requestId: "req-5" },
-      { conversation_id: CONV, type: "text", body: "lembrete" } as SendMessageInput,
-    );
+    await sendMessageHandler(supabase, ctxAgendada, { conversation_id: CONV, type: "text", body: "lembrete" } as SendMessageInput);
 
     const patch = capturas.patches.conversations?.at(-1);
     expect(patch).toMatchObject({ unread_count_for_assignee: 0, last_outbound_at: expect.any(String) });
     // Os efeitos da resposta HUMANA de quem está ali (pausar a IA) não vêm junto.
     expect(patch).not.toHaveProperty("bot_silenced_until");
+  });
+
+  it("⭐ agendada: o lead escreveu DEPOIS do agendamento → continua não lida (20/12)", async () => {
+    vi.stubEnv("WAHA_API_BASE_URL", "http://localhost:3030");
+    vi.stubEnv("WAHA_API_KEY", "hash123");
+    const { supabase, capturas } = agendada("2026-12-19T15:00:00.000Z");
+
+    await sendMessageHandler(supabase, ctxAgendada, { conversation_id: CONV, type: "text", body: "lembrete" } as SendMessageInput);
+
+    const patch = capturas.patches.conversations?.at(-1);
+    expect(patch).toMatchObject({ last_outbound_at: expect.any(String) });
+    expect(patch).not.toHaveProperty("unread_count_for_assignee");
   });
 
   it("⭐ envio de integração/automação (token sem 'em nome de') NÃO marca como lida", async () => {

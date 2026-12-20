@@ -124,6 +124,7 @@ beforeEach(() => {
     conversation_id: "conv-1",
     channel_session_id: "session-1",
     created_by_user_id: "user-1",
+    created_at: "2026-11-16T10:00:00.000Z",
     body: "Scheduled text",
     scheduled_at: "2026-11-16T11:59:00.000Z",
     se_desconectado: "cancelar",
@@ -174,11 +175,11 @@ describe("scheduled messages and connection lookup failures", () => {
 
   // 19/12 (8012): quem agendou ESCREVEU a mensagem — ela marca como lida ao
   // sair, como resposta humana, mas sem "em nome de" (que pausaria a IA).
-  it("⭐ a mensagem agendada sai marcada como escrita por pessoa, sem 'em nome de'", async () => {
+  it("⭐ a mensagem agendada sai com a hora em que a pessoa a escreveu, sem 'em nome de'", async () => {
     const response = await tick();
     expect(response.status).toBe(200);
     const ctx = vi.mocked(sendMessageHandler).mock.calls[0]![1];
-    expect(ctx).toMatchObject({ escritaPorPessoa: true, actor: { type: "webhook_source" } });
+    expect(ctx).toMatchObject({ escritaPorPessoaEm: "2026-11-16T10:00:00.000Z", actor: { type: "webhook_source" } });
     expect(ctx.onBehalfOf).toBeUndefined();
   });
 

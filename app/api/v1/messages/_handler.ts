@@ -2187,9 +2187,13 @@ export async function sendMessageHandler(
   // botão "Marcar como lida". A resposta da IA, da automação e das integrações
   // NÃO zera o contador: a ideia é o humano não perder o lead — se só a IA
   // falou, a conversa continua em negrito na Fila de quem precisa olhar.
-  // A mensagem agendada foi escrita por gente (8012/18/12): marca como lida ao
-  // sair, sem os outros efeitos da resposta humana (ver `escritaPorPessoa`).
-  if (respostaHumana || ctx.escritaPorPessoa === true) conversationUpdate.unread_count_for_assignee = 0;
+  // A mensagem agendada foi escrita por gente (8012): marca como lida ao sair,
+  // sem os outros efeitos da resposta humana — mas só se o lead não escreveu
+  // DEPOIS de a pessoa escrever (ver `escritaPorPessoaEm`).
+  const escritaDepoisDoLead =
+    typeof ctx.escritaPorPessoaEm === "string" &&
+    (!c.last_inbound_at || Date.parse(c.last_inbound_at) <= Date.parse(ctx.escritaPorPessoaEm));
+  if (respostaHumana || escritaDepoisDoLead) conversationUpdate.unread_count_for_assignee = 0;
   if (respostaHumana) {
     const remetenteUserId = ctx.actor.type === "user" ? ctx.actor.id : ctx.onBehalfOf?.userId;
     const ehResponsavel = Boolean(
