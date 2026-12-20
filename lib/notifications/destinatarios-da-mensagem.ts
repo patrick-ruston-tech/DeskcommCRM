@@ -24,15 +24,17 @@
  *    silêncio e abre o aviso `handoff` da Central, que vai ao celular por
  *    `central.aviso_criado` (`./push-dos-avisos.ts`). Dali em diante o silêncio
  *    deixa o comando em "aguardando" e as mensagens seguintes caem na regra 3.
- *    EXCEÇÃO — a CONVERSA NOVA não cala: quem vende precisa saber que chegou
- *    alguém, mesmo que a IA vá atender. "Nova" é a mensagem que não tem
- *    NENHUMA mensagem antes dela na conversa, de nenhum lado
- *    (`opcoes.mensagem`, ver `ehAPrimeiraDaConversa`): a resposta a uma
- *    campanha ou prospecção (a empresa falou primeiro) segue calada, e numa
- *    rajada só a primeira avisa. Ela segue as regras 3 a 5 e volta marcada
- *    `iaCalaria`, para o push sair com som mesmo com o app aberto (o aviso da
- *    página não conhece a exceção). Só as mensagens do meio da triagem ficam
- *    caladas. Conversa REABERTA (cliente que volta) não conta como nova.
+ *    EXCEÇÃO — "CHEGOU ALGUÉM" não cala: quem vende precisa saber que chegou
+ *    alguém, mesmo que a IA vá atender. É a mensagem que não tem NENHUMA
+ *    mensagem antes dela na conversa, de nenhum lado, nas últimas
+ *    `JANELA_DE_CHEGADA_MS` (24 h; `opcoes.mensagem`, ver `chegouAlguem`):
+ *    vale para a conversa nova (nada antes) e para o cliente que VOLTA numa
+ *    conversa antiga depois de 24 h de silêncio (decisão do Gabriel,
+ *    18/12/2026). A resposta a uma campanha ou prospecção recente (a empresa
+ *    falou nas últimas 24 h) segue calada, e numa rajada só a primeira avisa.
+ *    Ela segue as regras 3 a 5 e volta marcada `iaCalaria`, para o push sair
+ *    com som mesmo com o app aberto (o aviso da página não conhece a exceção).
+ *    Só as mensagens do meio da triagem ficam caladas.
  * 3. Sem atendente, com dono de negócio aberto → o dono e os administradores,
  *    como na regra 1.
  * 4. Sem responsável, com distribuição automática (modo efetivo do canal
@@ -193,7 +195,7 @@ export async function carregarDestinatariosDaMensagem(
   let iaCalaria = false;
   if (!conv.data.assigned_to_user_id && (await iaConduz(db, organizationId, conversationId, conv.data, contato, agora))) {
     // A exceção da conversa nova só é lida aqui, quando a IA calaria.
-    if (!opcoes.mensagem || !(await ehAPrimeiraDaConversa(db, organizationId, conversationId, opcoes.mensagem))) {
+    if (!opcoes.mensagem || !(await chegouAlguem(db, organizationId, conversationId, opcoes.mensagem))) {
       return { tipo: "ninguem" };
     }
     iaCalaria = true;
@@ -239,20 +241,27 @@ export async function carregarDestinatariosDaMensagem(
   );
 }
 
+/** Silêncio, de nenhum lado, que faz a próxima mensagem do cliente contar como "chegou alguém". */
+export const JANELA_DE_CHEGADA_MS = 24 * 60 * 60 * 1000;
+
 /**
- * A mensagem é a PRIMEIRA da conversa? Nenhuma mensagem antes dela, de nenhum
- * lado (`created_at` menor que o dela, que é o mesmo do evento: o evento nasce
- * na mesma transação do INSERT). Olhar o lado e a ordem é o que segura os dois
- * casos ruins: a resposta a uma campanha (a empresa falou antes) e a rajada
- * ("oi" e "tudo bem?" gravados juntos: só o "oi" é o primeiro). Falha de
+ * "Chegou alguém"? Nenhuma mensagem antes desta, de nenhum lado, nas últimas
+ * 24 h (`created_at` entre a janela e o dela, que é o mesmo do evento: o evento
+ * nasce na mesma transação do INSERT). Cobre a conversa nova (nada antes) e o
+ * cliente que volta depois de 24 h. Olhar os dois lados e a ordem é o que segura
+ * os casos ruins: a resposta a uma campanha recente (a empresa falou antes) e a
+ * rajada ("oi" e "tudo bem?" gravados juntos: só o "oi" avisa). Falha de
  * leitura LANÇA, como as outras leituras desta função.
  */
-async function ehAPrimeiraDaConversa(
+async function chegouAlguem(
   db: LeitorDeAtribuicao,
   organizationId: string,
   conversationId: string,
   mensagem: MensagemQueChegou,
 ): Promise<boolean> {
+  // Hora ilegível: não há janela para medir — cala, o comportamento de antes.
+  const criadaEm = Date.parse(mensagem.criadaEm);
+  if (Number.isNaN(criadaEm)) return false;
   const antes = await (db
     .from("messages")
     .select("id")
@@ -260,6 +269,7 @@ async function ehAPrimeiraDaConversa(
     .eq("conversation_id", conversationId)
     .neq("id", mensagem.id)
     .lt("created_at", mensagem.criadaEm)
+    .gte("created_at", new Date(criadaEm - JANELA_DE_CHEGADA_MS).toISOString())
     .limit(1) as Resultado<Array<{ id: string }>>);
   if (antes.error) throw new Error(antes.error.message);
   return (antes.data ?? []).length === 0;
