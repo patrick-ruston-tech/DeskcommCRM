@@ -339,14 +339,17 @@ grant  execute on function public.fn_conversation_assign(uuid, uuid, uuid, text,
 notify pgrst, 'reload schema';
 
 -- ─── COMO DESFAZER ───────────────────────────────────────────────────────────
--- Forward-fix (nunca editar esta migration), numa migration nova:
---   1. recriar `fn_mark_conversation_message` (4 args) com o corpo da 0681
+-- Forward-fix (nunca editar esta migration): uma migration nova, COM o bloco
+-- espelho no apêndice do `supabase/baseline.sql` (antes da VARREDURA anon), que,
+-- NESTA ORDEM:
+--   1. recria `fn_mark_conversation_message` (4 args) com o corpo da 0681
 --      (20261019000000_0681_uma_ordem_de_locks_para_marcar_mensagem_e_travar_o_contato.sql),
---      mesmo revoke/grant (service_role). A `fn_mark_conversation_message_leitura` pode ficar (sem uso)
---      ou cair com `drop function if exists public.fn_mark_conversation_message_leitura(uuid,text,text,timestamptz,boolean);`
---      — mas só DEPOIS de o app não a chamar mais (ver abaixo);
---   2. recriar `fn_conversation_assign` com o corpo da 9361
+--      mesmo revoke/grant (service_role) — ela deixa de chamar a `_leitura`;
+--   2. recria `fn_conversation_assign` com o corpo da 9361
 --      (20261112191200_9361_transferencia_leva_o_que_vai_junto.sql), que tem a
---      linha `unread_count_for_assignee = 0`.
--- O app (lib/channels/marcar-conversa.ts) cai sozinho no caminho antigo se a
--- `fn_mark_conversation_message_leitura` não existir (PGRST202/42883), então derrubá-la não quebra o envio.
+--      linha `unread_count_for_assignee = 0`;
+--   3. (opcional) `drop function if exists public.fn_mark_conversation_message_leitura(uuid,text,text,timestamptz,boolean);`
+--      — NUNCA antes do passo 1: o repasse em SQL não registra a dependência, o
+--      drop passaria e TODO carimbo de mensagem falharia em execução.
+-- O app (lib/channels/marcar-conversa.ts) cai sozinho no caminho antigo quando a
+-- `_leitura` não existe (PGRST202/42883): o rollback do banco não exige o do app.

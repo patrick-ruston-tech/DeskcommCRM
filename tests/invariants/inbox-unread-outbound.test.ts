@@ -56,7 +56,7 @@ describe("fn_mark_conversation_message — unread reflete pendência real", () =
     sql(`select public.fn_mark_conversation_message('${CONV}', 'inbound', 'alguém?', now());`);
     const antesSaida = sql(`select last_outbound_at from public.conversations where id = '${CONV}';`);
     sql(
-      `select public.fn_mark_conversation_message_leitura('${CONV}', 'outbound', 'resposta da IA', now() + interval '1 second', false);`,
+      `select public.fn_mark_conversation_message_leitura('${CONV}', 'outbound', 'resposta da IA', clock_timestamp(), false);`,
     );
     expect(unreadOf(CONV)).toBe(2);
     const depoisSaida = sql(`select last_outbound_at from public.conversations where id = '${CONV}';`);
@@ -64,7 +64,7 @@ describe("fn_mark_conversation_message — unread reflete pendência real", () =
   });
 
   it("a de 4 args segue zerando na saída (repasse com true)", () => {
-    sql(`select public.fn_mark_conversation_message('${CONV}', 'outbound', 'resposta humana', now() + interval '2 seconds');`);
+    sql(`select public.fn_mark_conversation_message('${CONV}', 'outbound', 'resposta humana', clock_timestamp());`);
     expect(unreadOf(CONV)).toBe(0);
   });
 
