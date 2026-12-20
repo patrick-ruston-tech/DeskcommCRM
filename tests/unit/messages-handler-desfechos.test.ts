@@ -145,6 +145,49 @@ describe('sendMessageHandler — os 6 desfechos do envio', () => {
     }), ctx, textInput());
     expect(human.status).toBe("queued");
   });
+  it("regra 8011 no canal em teste: só a resposta da IA com a marca do dono atual passa fora da lista", async () => {
+    wahaConfigured(false);
+    const channelMetadata = { ai_gate: "allowlist", ai_gate_mode: "pre_go_live", ai_test_phone_numbers: [] };
+    const organizacao = {
+      status: "active",
+      settings: { atendimento: { ia_com_dono_ausente: { ativo: true, libera_canal_em_teste: true } } },
+    };
+    const comMarca = (auto: Row) => ({
+      ...conversationRow(),
+      status: "claimed",
+      assignee_kind: "user",
+      assigned_to_user_id: USER,
+      metadata: { ai_com_dono: true, ia_com_dono_auto: { dono_user_id: USER, ativado_em: "2026-12-18T22:00:00Z", ...auto } },
+    });
+    const enviar = (conversa: Row, actor: HandlerCtx["actor"]) =>
+      sendMessageHandler(
+        criarDubleDoHandler({ conversation: conversa, channelMetadata, organizacao }).supabase,
+        { ...ctx, actor },
+        textInput(),
+      );
+    const ia = { type: "ai_agent", id: USER, role: "agent" } as HandlerCtx["actor"];
+
+    expect((await enviar(comMarca({}), ia)).status).toBe("queued");
+    // Turno que já estava em andamento quando o dono voltou: termina (até 5 min).
+    const pausaRecente = new Date(Date.now() - 60_000).toISOString();
+    expect((await enviar(comMarca({ pausado_em: pausaRecente }), ia)).status).toBe("queued");
+    // Automação/integração segue barrada pela lista.
+    expect(await enviar(comMarca({}), { type: "webhook_source", id: USER } as HandlerCtx["actor"])).toMatchObject({
+      status: "failed",
+      error_code: "pre_go_live",
+    });
+    // Conversa encerrada com a marca ainda lá (pesquisa de satisfação): barrada.
+    expect(await enviar({ ...comMarca({}), status: "closed" }, ia)).toMatchObject({
+      status: "failed",
+      error_code: "pre_go_live",
+    });
+    // Pausa antiga (dono voltou há mais que a tolerância): barrada.
+    const pausaAntiga = new Date(Date.now() - 10 * 60_000).toISOString();
+    expect(await enviar(comMarca({ pausado_em: pausaAntiga }), ia)).toMatchObject({
+      status: "failed",
+      error_code: "pre_go_live",
+    });
+  });
   it('1. WAHA não configurado: fica queued com queued_reason, nada sai pela rede', async () => {
     wahaConfigured(false);
     const fetchMock = vi.fn();

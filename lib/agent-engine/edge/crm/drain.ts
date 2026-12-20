@@ -476,6 +476,7 @@ async function processEvent(
       conversationId: p.conversation_id,
       agora: new Date(),
       ttlMs: knobs.allowlistTtlMs ?? ALLOWLIST_TTL_MS_PADRAO,
+      respostaAInbound: true,
     });
     // O teto do visitante anônimo (Spec 36, F4) é a exceção: quem pede o contato
     // e passa a conversa para a equipe é o TURNO. Descartado aqui, o visitante
