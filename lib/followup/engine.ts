@@ -83,6 +83,12 @@ import type { EventRow } from "@/lib/event-log/dispatcher";
 import { quandoDoRetornoVivo, reavaliarDepoisDoRetorno } from "./retorno-segura-o-fluxo";
 import { triggerConfigSchema } from "./api-schemas";
 import { fluxoOcupaVaga } from "./agent-followup-gate";
+import {
+  CHAVE_DA_MARCA,
+  EVENTO_DO_NUMERO_SEM_WHATSAPP,
+  MOTIVO_DO_NUMERO_SEM_WHATSAPP,
+  numeroRecusadoVale,
+} from "./falha-do-oficial";
 
 // O teto de ticks do relógio. O número mora em `custo-no-motor.ts` porque a
 // publicação também precisa dele (#2965): contar o caminho linear pelos mesmos
@@ -179,6 +185,13 @@ export interface AdminClient {
    * nada a segura. Só fluxo de silêncio — ver `retorno-segura-o-fluxo.ts`.
    */
   retornoQueSeguraOFluxo?(enrollment: EnrollmentRow): Promise<string | null>;
+  /**
+   * O número deste contato já foi recusado pelo WhatsApp oficial (131026) no
+   * canal da conversa desta inscrição, e continua o mesmo? Então o próximo
+   * passo de envio não sai: a inscrição é encerrada com o motivo
+   * (`lib/followup/falha-do-oficial.ts`). Opcional: sem ela, nada muda.
+   */
+  numeroRecusadoNoOficial?(enrollment: EnrollmentRow): Promise<boolean>;
   claimDueEnrollments(limit: number, leaseSeconds: number): Promise<EnrollmentRow[]>;
   loadFlowGraph(orgId: string, versionId: string): Promise<FlowGraph | null>;
   /**
@@ -1188,6 +1201,33 @@ async function processEnrollment(
 
   const node = graph.nodes.find((n) => n.id === enrollment.current_node_id);
   if (!node) throw new Error("node_not_found");
+
+  // NÚMERO SEM WHATSAPP NÃO RECEBE O PRÓXIMO PASSO. O 131026 de um envio
+  // anterior marcou o número no contato; mandar de novo só repete a recusa e
+  // deixa a régua andando como se o cliente estivesse recebendo. Só o passo
+  // que ENVIA é barrado — esperar, classificar ou mover o card não fala com
+  // ninguém. O opt-out e o consentimento não passam por aqui.
+  if (
+    node.type === "action" &&
+    inboundBodyOverride === undefined &&
+    (await db.numeroRecusadoNoOficial?.(enrollment)) === true
+  ) {
+    await db.insertEnrollmentEvent({
+      organization_id: enrollment.organization_id,
+      enrollment_id: enrollment.id,
+      node_id: enrollment.current_node_id,
+      event_type: EVENTO_DO_NUMERO_SEM_WHATSAPP,
+      payload: { reason: MOTIVO_DO_NUMERO_SEM_WHATSAPP, previous_status: enrollment.status },
+      idempotency_key: `numero-sem-whatsapp:${enrollment.id}`,
+    });
+    await db.updateEnrollment(enrollment.id, enrollment.organization_id, {
+      status: "cancelled",
+      cancel_reason: MOTIVO_DO_NUMERO_SEM_WHATSAPP,
+      claimed_until: null,
+      completed_at: clock().toISOString(),
+    });
+    return;
+  }
   if (inboundBodyOverride !== undefined && node.type !== "match_reply" && node.type !== "wait") {
     return;
   }
@@ -1534,6 +1574,35 @@ export function createSupabaseAdminClient(admin: SupabaseClient): AdminClient {
         leadId: enrollment.lead_id ?? null,
         boundary: enrollment.service_boundary ?? null,
       });
+    },
+    async numeroRecusadoNoOficial(enrollment) {
+      if (!enrollment.conversation_id) return false;
+      const { data: contato, error: errContato } = await admin
+        .from("contacts")
+        .select("phone_number, source_metadata")
+        .eq("organization_id", enrollment.organization_id)
+        .eq("id", enrollment.contact_id)
+        .maybeSingle();
+      if (errContato) throw new Error(`contact_query_failed: ${errContato.message}`);
+      const linha = contato as { phone_number: string | null; source_metadata: unknown } | null;
+      const marca =
+        linha?.source_metadata && typeof linha.source_metadata === "object"
+          ? (linha.source_metadata as Record<string, unknown>)[CHAVE_DA_MARCA]
+          : undefined;
+      if (!marca) return false;
+      const { data: conversa, error: errConversa } = await admin
+        .from("conversations")
+        .select("channel_session_id")
+        .eq("organization_id", enrollment.organization_id)
+        .eq("id", enrollment.conversation_id)
+        .maybeSingle();
+      if (errConversa) throw new Error(`conversation_query_failed: ${errConversa.message}`);
+      return numeroRecusadoVale(
+        marca,
+        linha?.phone_number,
+        (conversa as { channel_session_id: string | null } | null)?.channel_session_id,
+        new Date(),
+      );
     },
     async retornoQueSeguraOFluxo(enrollment) {
       const quando = await quandoDoRetornoVivo(admin, enrollment.organization_id, enrollment.contact_id);

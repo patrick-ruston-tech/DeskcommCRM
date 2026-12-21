@@ -230,6 +230,10 @@ describe("prévia em tempo real do modelo na janela fechada", () => {
       { name: "promo_oferta", language: "pt_BR" },
     );
     expect(textoDoEnvio).toBe("Olá Ana\n\nSeu cupom R$20 vale até 30/11.");
+    // O `body` gravado na conversa é ESSE texto, com os valores — não o corpo
+    // cru com `{{1}}` (a conversa mostrava o marcador, 19/12).
+    expect((enviado as unknown as { body: string }).body).toBe(textoDoEnvio);
+    expect((enviado as unknown as { body: string }).body).not.toContain("{{");
 
     const previa = caixaDaPrevia().textContent ?? "";
     for (const parte of textoDoEnvio.split("\n\n")) {

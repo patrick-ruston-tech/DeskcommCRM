@@ -564,6 +564,20 @@ export function descreveEvento(
       // `lib/followup/encerrar-pela-recusa.ts`: a retomada da prospecção não fala de
       // novo com quem disse que não tem interesse.
       return { titulo: "Encerrado porque o cliente disse que não tem interesse", detalhe: null, ...cliente };
+    case "oficial_falha_de_entrega":
+      // `lib/followup/falha-do-oficial.ts`: a Meta recusou a entrega depois de
+      // aceitar o envio, e a equipe recebeu uma tarefa.
+      return {
+        titulo: "O WhatsApp não entregou a mensagem — a equipe recebeu uma tarefa",
+        detalhe: texto(p.codigo) ? `código ${texto(p.codigo)}` : null,
+        ...motor,
+      };
+    case "cancelled_numero_sem_whatsapp":
+      return {
+        titulo: "Encerrado porque o número não tem WhatsApp",
+        detalhe: texto(p.codigo) ? `código ${texto(p.codigo)}` : null,
+        ...motor,
+      };
     case "reactivity_handoff_cancel":
       return { titulo: "Encerrado porque uma pessoa assumiu a conversa", detalhe: null, ...pessoa };
     case "handoff_paused":

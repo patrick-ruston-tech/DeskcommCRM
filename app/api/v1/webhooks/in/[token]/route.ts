@@ -64,6 +64,8 @@ import { ApiError } from "@/lib/api/types";
 import { autorizarCaptacaoParaIA, camposDaCaptacao } from "@/lib/ai/elegibilidade/formulario";
 import { autorizarContatoParaIA } from "@/lib/ai/elegibilidade/autorizacao";
 import { kickLocalPipeline } from "@/lib/dev/kick-local-pipeline";
+import { portaDaAplicacao } from "@/lib/db";
+import { avisarCaptacaoSemTelefone } from "@/lib/leads/telefone-invalido-na-captacao";
 import {
   normalizarCamposNumericos,
   webhookFormFieldsSchema,
@@ -1559,6 +1561,22 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     contactId: contactId ?? null,
     outcome: "criado",
   });
+
+  // SEM TELEFONE UTILIZÁVEL = FORA DA RÉGUA, COM AVISO. O número inválido não
+  // chega ao contato (`normalizePhoneBR` devolve null e o bruto fica em
+  // `raw_phone`), então nenhum WhatsApp sai. Sem a tarefa, o card ficava
+  // parado sem ninguém saber (20/12, LP Tabatinga v5). Nunca lança.
+  if (!mapped.phone) {
+    const bruto = mapped.source_metadata.raw_phone;
+    await avisarCaptacaoSemTelefone(portaDaAplicacao(), {
+      organizationId: source.organization_id,
+      leadId: String(lead.id),
+      contactId: contactId ?? null,
+      telefoneBruto: typeof bruto === "string" && bruto.trim() ? bruto.trim() : null,
+      fonte: (source.name as string | null) ?? "Fonte sem nome",
+      requestId,
+    });
+  }
 
   // ELEGIBILIDADE DA IA (caso 1): uma submissão do Respondi é uma origem
   // elegível — autoriza o contato a ser atendido automaticamente. Só tem efeito

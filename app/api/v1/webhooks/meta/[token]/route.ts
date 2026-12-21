@@ -64,6 +64,8 @@ import {
   type EmbedDoContato,
 } from "@/lib/messaging/falha-de-entrega";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { portaDaAplicacao } from "@/lib/db";
+import { tratarFalhaDoOficial } from "@/lib/followup/falha-do-oficial";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -426,6 +428,19 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
             sent_via: falha.sent_via,
             erro: { codigo: falha.error_code ?? "", titulo: falha.error_message },
           },
+        });
+        // A recusa chega ao follow-up: marca o número sem WhatsApp, encerra a
+        // régua quando não adianta insistir e cria a tarefa que avisa a equipe
+        // (`lib/followup/falha-do-oficial.ts`). Nunca lança.
+        await tratarFalhaDoOficial(admin, { porta: portaDaAplicacao() }, {
+          organizationId: session.organizationId,
+          channelSessionId: sessaoDoStatus,
+          messageId: falha.id,
+          contactId: falha.contact_id,
+          telefone: telefoneDoEmbed(falha.contacts),
+          codigo: falha.error_code,
+          tituloDaMeta: falha.error_message,
+          requestId,
         });
       }
     } else {

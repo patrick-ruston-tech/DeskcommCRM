@@ -100,17 +100,53 @@ export function mesmoTelefoneNaLista(
   return numeros.find((n): n is string => Boolean(n) && samePhone(n as string, numero));
 }
 
-/** Normaliza telefone BR para E.164 com o nono dígito no celular. */
+/**
+ * DDD + número local de um telefone BR (sem o 55) tem forma de telefone?
+ *
+ * DDD nunca termina em 0 nem começa em 0 (11..99 sem 20, 30…). O local tem 8
+ * dígitos (fixo 2–5, celular antigo sem o nono 6–9) ou 9 começando em 9.
+ * Não é a lista oficial de DDDs: é a régua que separa um número de verdade do
+ * pedaço que a máscara de um formulário deixou passar.
+ */
+function nacionalBRValido(nacional: string): boolean {
+  const ddd = nacional.slice(0, 2);
+  const local = nacional.slice(2);
+  if (!/^[1-9][1-9]$/.test(ddd)) return false;
+  if (local.length === 8) return /^[2-9]/.test(local);
+  if (local.length === 9) return local.startsWith("9");
+  return false;
+}
+
+/**
+ * Normaliza telefone BR para E.164 com o nono dígito no celular.
+ *
+ * `null` = não é telefone utilizável. Quem chama trata como "sem telefone" — a
+ * captação guarda o bruto em `source_metadata.raw_phone` e o lead nasce fora da
+ * régua do WhatsApp, com tarefa (ver a rota `webhooks/in`).
+ *
+ * O ramo com `+` aceitava qualquer coisa de 8 a 15 dígitos. Em 20/12 a máscara
+ * de uma landing page mandou `+` e 8 dígitos (o DDD e o começo do celular): o
+ * número virou o "+15…" de outro país, a conversa foi aberta no oficial e a
+ * Meta recusou com 131026. Agora `+55` precisa ser um telefone BR completo, e
+ * `+1` (plano norte-americano) precisa dos 11 dígitos dele; outros países
+ * seguem a régua genérica do E.164.
+ */
 export function normalizePhoneBR(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
   const digits = raw.replace(/\D/g, "");
   let e164: string | null = null;
   if (raw.trim().startsWith("+")) {
-    e164 = /^\d{8,15}$/.test(digits) ? `+${digits}` : null;
+    if (digits.startsWith("55")) {
+      e164 = nacionalBRValido(digits.slice(2)) ? `+${digits}` : null;
+    } else if (digits.startsWith("1")) {
+      e164 = digits.length === 11 ? `+${digits}` : null;
+    } else {
+      e164 = /^\d{8,15}$/.test(digits) ? `+${digits}` : null;
+    }
   } else if (digits.length === 12 || digits.length === 13) {
-    e164 = digits.startsWith("55") ? `+${digits}` : null;
+    e164 = digits.startsWith("55") && nacionalBRValido(digits.slice(2)) ? `+${digits}` : null;
   } else if (digits.length === 10 || digits.length === 11) {
-    e164 = `+55${digits}`;
+    e164 = nacionalBRValido(digits) ? `+55${digits}` : null;
   }
   return e164 ? canonicalPhoneBR(e164) : null;
 }
