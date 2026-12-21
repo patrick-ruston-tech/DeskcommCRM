@@ -89,7 +89,7 @@ describe("disporJobAposFalha — o reenvio do oficial", () => {
     expect(descartarFollowupObsoleto).not.toHaveBeenCalled();
     expect(sqls.some((s) => /update job_queue/.test(s))).toBe(true);
     expect(criarTarefaDeAlerta).toHaveBeenCalledOnce();
-    const pedido = criarTarefaDeAlerta.mock.calls[0]![1] as Record<string, unknown>;
+    const pedido = (criarTarefaDeAlerta.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
     expect(pedido).toMatchObject({
       organizationId: "org-1",
       contactId: "contato-1",
@@ -105,7 +105,7 @@ describe("disporJobAposFalha — o reenvio do oficial", () => {
     const { pool } = fakePool({ statusDoJob: "dead" });
     await disporJobAposFalha(pool, job({ mode: "reenvio_oficial", reenvio: REENVIO }), "w1", new Error("canal indisponível"), false, log);
     expect(criarTarefaDeAlerta).toHaveBeenCalledOnce();
-    expect(String((criarTarefaDeAlerta.mock.calls[0]![1] as { descricao: string }).descricao)).toContain(
+    expect(String(((criarTarefaDeAlerta.mock.calls[0] as unknown[])[1] as { descricao: string }).descricao)).toContain(
       "falhou em todas as tentativas da fila",
     );
   });

@@ -363,7 +363,7 @@ describe("tratarFalhaDoOficial com reenvio", () => {
     const r = await tratarFalhaDoOficial(admin, { porta: {} as never, agora: () => AGORA, criarTarefa }, falha("131049", "msg-2"));
     expect(r).toBe("tarefa_criada");
     expect(chamadas.some((c) => c.tabela === "job_queue" && tem(c, "insert"))).toBe(false);
-    const pedidoDaTarefa = criarTarefa.mock.calls[0]![1] as { descricao: string; followupEnrollmentId: string };
+    const pedidoDaTarefa = (criarTarefa.mock.calls[0] as unknown[])[1] as { descricao: string; followupEnrollmentId: string };
     expect(pedidoDaTarefa.followupEnrollmentId).toBe("33333333-3333-4333-8333-333333333333");
     expect(pedidoDaTarefa.descricao).toContain(
       "Reenvio automático não feito: o modelo de utilidade de reserva também foi recusado.",
@@ -377,7 +377,7 @@ describe("tratarFalhaDoOficial com reenvio", () => {
     const criarTarefa = vi.fn(async () => ({ ok: true as const, tarefa_id: "t-1", assigned_to: null }));
     const r = await tratarFalhaDoOficial(admin, { porta: {} as never, agora: () => AGORA, criarTarefa }, falha("131000", "msg-3"));
     expect(r).toBe("tarefa_criada");
-    const pedidoDaTarefa = criarTarefa.mock.calls[0]![1] as { descricao: string };
+    const pedidoDaTarefa = (criarTarefa.mock.calls[0] as unknown[])[1] as { descricao: string };
     expect(pedidoDaTarefa.descricao).toContain("a Meta falhou 4 vezes seguidas");
   });
 });
@@ -555,7 +555,7 @@ describe("tratarFalhaDoOficial — repetição e erro no agendamento", () => {
     const criarTarefa = vi.fn(async () => ({ ok: true as const, tarefa_id: "t-1", assigned_to: null }));
     const r = await tratarFalhaDoOficial(admin, { porta: {} as never, agora: () => AGORA, criarTarefa }, falhaDe("131049"));
     expect(r).toBe("tarefa_criada");
-    const pedidoDaTarefa = criarTarefa.mock.calls[0]![1] as { descricao: string };
+    const pedidoDaTarefa = (criarTarefa.mock.calls[0] as unknown[])[1] as { descricao: string };
     expect(pedidoDaTarefa.descricao).toContain("Reenvio automático não feito: não foi possível agendar o reenvio.");
   });
 });
