@@ -22,10 +22,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const criarTarefaDeAlerta = vi.fn();
+// vi.mock sobe para o topo do arquivo: os dublês têm de subir junto.
+const { criarTarefaDeAlerta, descartarFollowupObsoleto } = vi.hoisted(() => ({
+  criarTarefaDeAlerta: vi.fn(),
+  descartarFollowupObsoleto: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/tarefas/tarefa-de-alerta", () => ({ criarTarefaDeAlerta }));
 vi.mock("@/lib/db", () => ({ criarPorta: (pool: unknown) => pool }));
-const descartarFollowupObsoleto = vi.fn(async () => undefined);
 vi.mock("@/lib/atendimento/descartar-followup-obsoleto", () => ({ descartarFollowupObsoleto }));
 vi.mock("@/lib/atendimento/aviso-caso-obsoleto", () => ({ avisarRespostaDeCasoObsoleto: vi.fn() }));
 vi.mock("@/lib/agent-engine/agent/human-cases", () => ({ registrarRetornoNaoEnviado: vi.fn() }));

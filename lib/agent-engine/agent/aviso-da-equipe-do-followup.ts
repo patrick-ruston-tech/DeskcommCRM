@@ -12,7 +12,10 @@
  */
 import type pg from 'pg';
 
-import type { JobRow } from '../queue/queue';
+import { StaleServiceBoundaryError } from '@/lib/atendimento/fronteira';
+
+import { claimOfJob } from '../queue/claim';
+import { cancelJob, failJob, type JobRow } from '../queue/queue';
 import { avisoDoReenvio, reenvioOficialSchema, MODO_DO_REENVIO_OFICIAL } from './reenvio-do-oficial';
 
 type Registro = { warn(msg: string, fields?: Record<string, unknown>): void };
@@ -129,4 +132,41 @@ export async function avisarReenvioPerdido(
     tituloNaCentral: 'O reenvio automático do WhatsApp oficial não saiu',
     ...avisoDoReenvio(r, porque),
   });
+}
+
+/**
+ * Desfecho na fila de um reenvio automático do oficial que deu erro. É avulso:
+ * a falha original ficou sem tarefa à espera dele. Descartado (o atendimento
+ * mudou, uma pessoa assumiu) ou morto, ele não pode sumir calado — nem cair no
+ * aviso de "retorno combinado descartado", que conta outra história.
+ */
+export async function disporReenvioDoOficial(
+  pool: pg.Pool,
+  job: JobRow,
+  workerId: string,
+  error: unknown,
+  terminal: boolean,
+  log: Registro,
+): Promise<void> {
+  const obsoleto = error instanceof StaleServiceBoundaryError;
+  if (obsoleto || terminal) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const motivo = obsoleto ? 'service_boundary_stale' : (reason.split('\n', 1)[0] ?? '').slice(0, 300);
+    const cancelado = await cancelJob(pool, job.id, workerId, motivo, claimOfJob(job)?.acquired_at);
+    if (cancelado) {
+      await avisarReenvioPerdido(
+        pool,
+        job,
+        log,
+        obsoleto
+          ? 'o atendimento desta conversa mudou (uma pessoa assumiu ou a conversa foi encerrada) antes do reenvio.'
+          : 'o envio deu erro e não será tentado de novo.',
+      );
+    }
+    return;
+  }
+  const falhou = await failJob(pool, job.id, workerId, error, claimOfJob(job)?.acquired_at);
+  if (falhou?.status === 'dead') {
+    await avisarReenvioPerdido(pool, job, log, 'o envio falhou em todas as tentativas da fila.');
+  }
 }
