@@ -446,7 +446,7 @@ export async function tratarFalhaDoOficial(
     }
     return "tarefa_nao_criada";
   } catch (err) {
-    logger.warn("[falha-do-oficial] tratamento da falha não concluído", {
+    logger.error("[falha-do-oficial] tratamento da falha não concluído", {
       organization_id: f.organizationId,
       message_id: f.messageId,
       codigo,

@@ -1573,17 +1573,28 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     respondiMapped.consent.detectedVia !== "not_found" &&
     !respondiMapped.consent.granted;
   if (!mapped.phone && !consentimentoNegadoNoEnvio) {
-    let contatoTemTelefone = false;
+    // `null` = não deu para saber (erro na releitura): sem certeza, não cria
+    // tarefa que pode ser falsa — o erro fica no log.
+    let contatoTemTelefone: boolean | null = false;
     if (contactId) {
-      const { data: fichaFinal } = await admin
+      const { data: fichaFinal, error: erroDaFicha } = await admin
         .from("contacts")
         .select("phone_number")
         .eq("organization_id", source.organization_id)
         .eq("id", contactId)
         .maybeSingle();
-      contatoTemTelefone = Boolean((fichaFinal as { phone_number?: string | null } | null)?.phone_number);
+      if (erroDaFicha) {
+        logger.warn("[webhooks.inbound] releitura do contato falhou; tarefa de telefone não criada", {
+          organization_id: source.organization_id,
+          request_id: requestId,
+          error: erroDaFicha.message,
+        });
+        contatoTemTelefone = null;
+      } else {
+        contatoTemTelefone = Boolean((fichaFinal as { phone_number?: string | null } | null)?.phone_number);
+      }
     }
-    if (!contatoTemTelefone) {
+    if (contatoTemTelefone === false) {
       const bruto = mapped.source_metadata.raw_phone;
       await avisarCaptacaoSemTelefone(portaDaAplicacao(), {
         organizationId: source.organization_id,
