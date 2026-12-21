@@ -50,7 +50,7 @@ function contato(i: number, parcial: Partial<Contact> = {}): Contact {
     display_name: null,
     email: `c${n}@exemplo.com`,
     email_normalized: `c${n}@exemplo.com`,
-    phone_number: `+55119${n}`,
+    phone_number: `+5511999${n}`, // celular BR válido (DDD 11 + 9 dígitos): a importação recusa número curto
     cpf_available: false,
     birthdate: null,
     is_blocked: false,
