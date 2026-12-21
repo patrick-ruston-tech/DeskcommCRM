@@ -11771,6 +11771,8 @@ export const DICIONARIO: Traducoes = {
   "Encerrado porque o cliente respondeu": { es: "Finalizado porque el cliente respondió" },
   "Encerrado porque o cliente pediu para parar": { es: "Finalizado porque el cliente pidió parar" },
   "Encerrado porque o cliente disse que não tem interesse": { es: "Finalizado porque el cliente dijo que no tiene interés" },
+  "O WhatsApp não entregou a mensagem — a equipe recebeu uma tarefa": { es: "WhatsApp no entregó el mensaje — el equipo recibió una tarea" },
+  "Encerrado porque o número não tem WhatsApp": { es: "Finalizado porque el número no tiene WhatsApp" },
   "Encerrado porque uma pessoa assumiu a conversa": {
     es: "Finalizado porque una persona asumió la conversación",
   },

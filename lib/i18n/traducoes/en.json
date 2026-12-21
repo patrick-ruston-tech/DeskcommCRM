@@ -5102,6 +5102,8 @@
   "Encerrado porque o cliente respondeu": "Ended because the client responded",
   "Encerrado porque o cliente pediu para parar": "Ended because the client asked to stop",
   "Encerrado porque o cliente disse que não tem interesse": "Ended because the client said they are not interested",
+  "O WhatsApp não entregou a mensagem — a equipe recebeu uma tarefa": "WhatsApp did not deliver the message — the team got a task",
+  "Encerrado porque o número não tem WhatsApp": "Ended because the number has no WhatsApp",
   "Encerrado porque uma pessoa assumiu a conversa": "Ended because a person took over the conversation",
   "Pausado porque uma pessoa assumiu a conversa": "Paused because a person took over the conversation",
   "Retomado: o atendimento voltou para o agente": "Resumed: support went back to the agent",

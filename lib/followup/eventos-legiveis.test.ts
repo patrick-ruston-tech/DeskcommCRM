@@ -242,6 +242,16 @@ describe("descreveEvento", () => {
     expect(en[r.titulo]).toBeTruthy();
   });
 
+  it("a recusa de entrega do oficial e o encerramento pelo número sem WhatsApp têm espanhol e inglês", () => {
+    const en = JSON.parse(readFileSync("lib/i18n/traducoes/en.json", "utf8")) as Record<string, string>;
+    for (const tipo of ["oficial_falha_de_entrega", "cancelled_numero_sem_whatsapp"]) {
+      const r = descreveEvento(evento({ event_type: tipo, payload: { codigo: "131026" } }), nos, "pt-BR");
+      expect(r.autor).toBe("motor");
+      expect(DICIONARIO[r.titulo]?.es, `sem espanhol: ${r.titulo}`).toBeTruthy();
+      expect(en[r.titulo], `sem inglês: ${r.titulo}`).toBeTruthy();
+    }
+  });
+
   it("o classificar que espera a resposta diz que ESPERA, e até quando — não parece travado", () => {
     const r = descreveEvento(
       evento({ node_id: "action-1", event_type: EVENTO_CLASSIFICACAO_ESPERANDO, payload: { until: "2026-08-11T12:00:00.000Z" } }),
