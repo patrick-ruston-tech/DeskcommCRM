@@ -44,13 +44,27 @@ describe("modelos que um passo de fluxo consegue mandar sozinho", () => {
     expect(m?.variaveis[0]?.antes).toContain("Olá");
   });
 
-  it("variável que não é texto (imagem do cabeçalho) fica de fora: o fluxo não tem de onde tirá-la", () => {
+  it("cabeçalho de imagem ENTRA: sai com a mídia do próprio modelo, e não vira variável a escolher", () => {
     const lista = modelosQueOFluxoEnvia([
       {
-        ...linha("e", "APPROVED", "Mirá la foto"),
+        ...linha("e", "APPROVED", "Mirá la foto del {{1}}"),
         components: [
           { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://x/y.jpg"] } },
-          { type: "BODY", text: "Mirá la foto" },
+          { type: "BODY", text: "Mirá la foto del {{1}}" },
+        ],
+      },
+    ]);
+    expect(lista).toHaveLength(1);
+    expect(lista[0]?.variaveis.map((v) => v.chave)).toEqual(["1"]);
+  });
+
+  it("sufixo de link de botão segue de fora: o fluxo não tem de onde tirá-lo", () => {
+    const lista = modelosQueOFluxoEnvia([
+      {
+        ...linha("f", "APPROVED", "Veja o pedido"),
+        components: [
+          { type: "BODY", text: "Veja o pedido" },
+          { type: "BUTTONS", buttons: [{ type: "URL", text: "Abrir", url: "https://loja.exemplo/p/{{1}}" }] },
         ],
       },
     ]);
