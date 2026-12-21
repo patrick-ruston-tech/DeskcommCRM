@@ -1877,6 +1877,7 @@
   "Modelo de mensagem pronto": "Ready-made message template",
   "Instrução para a IA": "Instruction for the AI",
   "Se a janela de 24 horas já tiver fechado, mandar este modelo aprovado no lugar da IA": "If the 24-hour window has already closed, send this approved template instead of the AI",
+  "Se o WhatsApp recusar este modelo pelo limite de marketing, mandar uma vez este modelo de utilidade": "If WhatsApp rejects this template due to the marketing limit, send this utility template once",
   "Nenhum modelo aprovado no WhatsApp ainda. Crie um em Conexões → Modelos e ele aparece aqui quando for aprovado.": "No WhatsApp-approved templates yet. Create one in Connections → Templates and it'll show up here once approved.",
   "Textos prontos": "Ready-made texts",
   "Aprovados no WhatsApp": "Approved on WhatsApp",

@@ -11,7 +11,8 @@
  *    o que é transitório e o que é recusa da Meta);
  * 2. 131026 de uma mensagem do follow-up: marca o número no contato (sem apagar
  *    nada), encerra a inscrição com `numero_sem_whatsapp` e cria tarefa URGENTE;
- * 3. 131049: a régua segue (nada é encerrado), mas nasce uma tarefa;
+ * 3. 131049 sem modelo de reserva no passo: a régua segue (nada é encerrado),
+ *    e nasce uma tarefa que diz por que não houve reenvio automático;
  * 4. a mesma falha reentregue não cria a segunda tarefa (a chave por mensagem);
  * 5. envio fora do follow-up: só a marca do número, sem tarefa;
  * 6. a marca vale só para o mesmo número, no mesmo canal, dentro da validade;
@@ -203,6 +204,9 @@ describe("tratarFalhaDoOficial", () => {
     expect(chamadas.some((c) => c.tabela === "followup_enrollments" && tem(c, "update"))).toBe(false);
     expect(chamadas.some((c) => c.tabela === "contacts" && tem(c, "update"))).toBe(false);
     expect(((criarTarefa.mock.calls[0] as unknown[])[1] as { prioridade: string }).prioridade).toBe("high");
+    expect(((criarTarefa.mock.calls[0] as unknown[])[1] as { descricao: string }).descricao).toContain(
+      "Reenvio automático não feito: este passo não tem modelo de utilidade de reserva.",
+    );
   });
 
   it("131049 de novo no passo seguinte: com a tarefa ainda aberta, não empilha outra", async () => {

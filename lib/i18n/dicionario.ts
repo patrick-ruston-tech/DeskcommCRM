@@ -4476,6 +4476,9 @@ export const DICIONARIO: Traducoes = {
   "Se a janela de 24 horas já tiver fechado, mandar este modelo aprovado no lugar da IA": {
     es: "Si la ventana de 24 horas ya se cerró, enviar esta plantilla aprobada en lugar de la IA",
   },
+  "Se o WhatsApp recusar este modelo pelo limite de marketing, mandar uma vez este modelo de utilidade": {
+    es: "Si WhatsApp rechaza esta plantilla por el límite de marketing, enviar una vez esta plantilla de utilidad",
+  },
   "Nenhum modelo aprovado no WhatsApp ainda. Crie um em Conexões → Modelos e ele aparece aqui quando for aprovado.": {
     es: "Todavía no hay plantillas aprobadas en WhatsApp. Crea una en Conexiones → Plantillas y aparecerá aquí cuando se apruebe.",
   },

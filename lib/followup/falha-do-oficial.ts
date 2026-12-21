@@ -27,9 +27,10 @@
  * - `recusa_da_meta` (130472 experimento, e todo o resto): tarefa com o código
  *   e o texto da Meta.
  *
- * O fallback automático para um modelo de UTILIDADE no 131049 e a nova
- * tentativa automática das transitórias dependem do cabeçalho de mídia dos
- * modelos no envio do fluxo e vêm depois, no mesmo caminho do turno.
+ * Antes da tarefa, o REENVIO AUTOMÁTICO (`reenvio-do-oficial.ts`): no 131049 sai
+ * uma vez o modelo de utilidade de reserva do passo; nas passageiras (1, 2,
+ * 131000, 131016) o mesmo modelo sai de novo, até 3 vezes. Agendado o reenvio,
+ * a tarefa espera: ela só nasce quando o reenvio não cabe ou se esgota.
  *
  * ═══ Uma vez só ═══
  *
@@ -56,6 +57,8 @@ import { logger } from "@/lib/logger";
 import { criarTarefaDeAlerta } from "@/lib/tarefas/tarefa-de-alerta";
 import type { PrioridadeDaTarefa } from "@/lib/tarefas/tipos";
 import { ORIGEM_FLUXO_DE_FOLLOWUP } from "@/lib/tarefas/vocabulario-de-origem";
+
+import { agendarReenvioDoOficial, reenvioDaMensagem, type ReenvioAnterior } from "./reenvio-do-oficial";
 
 export type ClasseDaFalhaDoOficial =
   | "numero_sem_whatsapp"
@@ -136,6 +139,8 @@ export interface DadosDoAlerta {
   tituloDaMeta: string | null;
   modelo: string | null;
   telefone: string | null;
+  /** Por que o reenvio automático não foi feito (vai no fim da descrição). */
+  notaDoReenvio?: string | null;
 }
 
 /** Título, descrição e prioridade da tarefa. Puro: é o texto que a equipe lê. */
@@ -145,6 +150,7 @@ export function textoDoAlerta(
 ): { titulo: string; descricao: string; prioridade: PrioridadeDaTarefa } {
   const modelo = d.modelo ? `"${d.modelo}"` : "do follow-up";
   const motivo = d.tituloDaMeta ? ` Motivo informado pela Meta: ${d.tituloDaMeta}.` : "";
+  const reenvio = d.notaDoReenvio ? ` Reenvio automático não feito: ${d.notaDoReenvio}` : "";
   switch (classe) {
     case "numero_sem_whatsapp":
       return {
@@ -159,7 +165,7 @@ export function textoDoAlerta(
         titulo: "Mensagem de marketing não entregue a {{contact.name}} (limite da Meta)",
         descricao:
           `A Meta segurou a mensagem ${modelo} (código ${d.codigo}): ela limita quantas mensagens de marketing uma pessoa recebe.` +
-          " O número existe e a régua segue. Faça o contato por ligação ou espere a pessoa responder.",
+          " O número existe e a régua segue. Faça o contato por ligação ou espere a pessoa responder." + reenvio,
         prioridade: "high",
       };
     case "transitoria":
@@ -167,7 +173,7 @@ export function textoDoAlerta(
         titulo: "Falha temporária do WhatsApp ao falar com {{contact.name}}",
         descricao:
           `A mensagem ${modelo} falhou por um erro temporário da Meta (código ${d.codigo}).${motivo}` +
-          " Confira a conversa e reenvie se a pessoa ainda não foi atendida.",
+          " Confira a conversa e reenvie se a pessoa ainda não foi atendida." + reenvio,
         prioridade: "high",
       };
     case "recusa_da_meta":
@@ -198,6 +204,7 @@ export type DesfechoDaFalha =
   | "sem_contato"
   | "fora_do_fluxo"
   | "ja_tratada"
+  | "reenvio_agendado"
   | "tarefa_ja_aberta"
   | "tarefa_criada"
   | "tarefa_nao_criada"
@@ -211,6 +218,8 @@ export function marcadorDaTarefa(classe: ClasseDaFalhaDoOficial): string {
 interface Vinculo {
   enrollment_id: string;
   node_id: string;
+  /** O job do envio que falhou (a trilha grava `payload.job_id`). */
+  job_id: string | null;
 }
 
 interface Inscricao {
@@ -218,6 +227,13 @@ interface Inscricao {
   status: string;
   current_node_id: string | null;
   lead_id: string | null;
+  version_id: string | null;
+}
+
+function jobDaTrilha(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const jobId = (payload as { job_id?: unknown }).job_id;
+  return typeof jobId === "string" && jobId !== "" ? jobId : null;
 }
 
 /** Grava a marca da recusa no contato, só se o telefone dele ainda é o que falhou. */
@@ -295,19 +311,36 @@ export async function tratarFalhaDoOficial(
     //    à inscrição na trilha de envio (`followup_delivery_events`).
     const { data: vinculos, error: errVinculo } = await admin
       .from("followup_delivery_events")
-      .select("enrollment_id, node_id")
+      .select("enrollment_id, node_id, payload")
       .eq("organization_id", f.organizationId)
       .eq("payload->>message_id", f.messageId)
       .in("event_type", ["followup_message_queued", "followup_message_sent", "followup_message_failed"])
       .order("created_at", { ascending: false })
       .limit(1);
     if (errVinculo) throw new Error(errVinculo.message);
-    const vinculo = ((vinculos ?? []) as Vinculo[])[0];
+    const linha = ((vinculos ?? []) as { enrollment_id: string; node_id: string; payload?: unknown }[])[0];
+    let vinculo: Vinculo | null = linha
+      ? { enrollment_id: linha.enrollment_id, node_id: linha.node_id, job_id: jobDaTrilha(linha.payload) }
+      : null;
+    // A mensagem que falhou pode ser um REENVIO automático: ele sai fora do passo
+    // e não entra na trilha, então o vínculo vem do job dele.
+    let anterior: ReenvioAnterior | null = null;
+    if (!vinculo) {
+      const doReenvio = await reenvioDaMensagem(admin, f.organizationId, f.messageId);
+      if (doReenvio) {
+        vinculo = {
+          enrollment_id: doReenvio.reenvio.enrollment_id,
+          node_id: doReenvio.reenvio.node_id,
+          job_id: doReenvio.jobId,
+        };
+        anterior = doReenvio.reenvio;
+      }
+    }
     if (!vinculo) return "fora_do_fluxo";
 
     const { data: inscricaoLida, error: errInscricao } = await admin
       .from("followup_enrollments")
-      .select("id, status, current_node_id, lead_id")
+      .select("id, status, current_node_id, lead_id, version_id")
       .eq("organization_id", f.organizationId)
       .eq("id", vinculo.enrollment_id)
       .maybeSingle();
@@ -364,7 +397,37 @@ export async function tratarFalhaDoOficial(
       }
     }
 
-    // 5. O alerta visível: a tarefa.
+    // 5. O reenvio automático, quando cabe. Agendado, a tarefa espera por ele.
+    let notaDoReenvio: string | null = null;
+    if (classe === "limite_de_marketing" || classe === "transitoria") {
+      const reenvio = await agendarReenvioDoOficial(admin, {
+        organizationId: f.organizationId,
+        contactId: f.contactId,
+        messageId: f.messageId,
+        codigo,
+        enrollmentId: vinculo.enrollment_id,
+        nodeId: vinculo.node_id,
+        versionId: inscricao?.version_id ?? null,
+        leadId: inscricao?.lead_id ?? null,
+        jobIdDoEnvio: vinculo.job_id,
+        anterior,
+        agora,
+      });
+      if (reenvio.agendado) {
+        logger.info("[falha-do-oficial] reenvio automático agendado", {
+          organization_id: f.organizationId,
+          enrollment_id: vinculo.enrollment_id,
+          message_id: f.messageId,
+          codigo,
+          motivo: reenvio.decisao?.motivo ?? null,
+          tentativa: reenvio.decisao?.tentativa ?? null,
+        });
+        return "reenvio_agendado";
+      }
+      notaDoReenvio = reenvio.porque;
+    }
+
+    // 6. O alerta visível: a tarefa.
     const { data: msg } = await admin
       .from("messages")
       .select("template_name")
@@ -376,6 +439,7 @@ export async function tratarFalhaDoOficial(
       tituloDaMeta: f.tituloDaMeta,
       modelo: (msg as { template_name: string | null } | null)?.template_name ?? null,
       telefone: f.telefone,
+      notaDoReenvio,
     });
     // Uma tarefa ABERTA por inscrição e classe. No 131049 a régua segue, e o
     // próximo modelo de marketing tende a bater no mesmo limite: sem isto, cada
