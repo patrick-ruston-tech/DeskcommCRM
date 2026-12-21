@@ -52,6 +52,7 @@ function SeletorDeModelo({
   permiteVazio,
   soAprovados,
   aceitaVariaveis = false,
+  soUtilidade = false,
 }: {
   id: string;
   valor: string;
@@ -60,13 +61,17 @@ function SeletorDeModelo({
   soAprovados: boolean;
   /** A reserva do modo modelo tem mapa próprio: modelo com variável serve a ela. */
   aceitaVariaveis?: boolean;
+  /** A reserva do 131049: modelo de MARKETING bateria no mesmo limite, então só UTILITY. */
+  soUtilidade?: boolean;
 }) {
   const t = useT();
   const textos = useMessageTemplates();
   const aprovados = useModelosAprovadosDoFluxo();
   const prontos = soAprovados ? [] : (textos.data ?? []);
   // O plano B da IA não tem mapa de variáveis: só modelo sem variável serve a ele.
-  const doCanal = (aprovados.data ?? []).filter((m) => !soAprovados || aceitaVariaveis || m.variaveis.length === 0);
+  const doCanal = (aprovados.data ?? [])
+    .filter((m) => !soAprovados || aceitaVariaveis || m.variaveis.length === 0)
+    .filter((m) => !soUtilidade || (m.categoria ?? "").toUpperCase() === "UTILITY");
 
   // Seguimento do #3056: o id gravado que não está em nenhuma das listas (fluxo
   // importado de outra conta, modelo apagado) deixava o seletor EM BRANCO, sem
@@ -772,6 +777,7 @@ export function ActionForm({
               permiteVazio
               soAprovados
               aceitaVariaveis
+              soUtilidade
               onChange={(v) => {
                 setReservaId(v);
                 commit({ mode, ...fields, reservaId: v });

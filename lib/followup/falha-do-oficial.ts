@@ -400,18 +400,30 @@ export async function tratarFalhaDoOficial(
     // 5. O reenvio automático, quando cabe. Agendado, a tarefa espera por ele.
     let notaDoReenvio: string | null = null;
     if (classe === "limite_de_marketing" || classe === "transitoria") {
+      // Erro de banco no agendamento NÃO pode engolir o aviso: a chave
+      // `falha-oficial:<id>` já foi gravada, e a reentrega cairia em `ja_tratada`.
+      // Sem reenvio, segue para a tarefa com o motivo.
+      const vinculoDoReenvio = vinculo;
+      const contatoDoReenvio = f.contactId;
       const reenvio = await agendarReenvioDoOficial(admin, {
         organizationId: f.organizationId,
-        contactId: f.contactId,
+        contactId: contatoDoReenvio,
         messageId: f.messageId,
         codigo,
-        enrollmentId: vinculo.enrollment_id,
-        nodeId: vinculo.node_id,
+        enrollmentId: vinculoDoReenvio.enrollment_id,
+        nodeId: vinculoDoReenvio.node_id,
         versionId: inscricao?.version_id ?? null,
         leadId: inscricao?.lead_id ?? null,
-        jobIdDoEnvio: vinculo.job_id,
+        jobIdDoEnvio: vinculoDoReenvio.job_id,
         anterior,
         agora,
+      }).catch((err: unknown) => {
+        logger.warn("[falha-do-oficial] agendamento do reenvio falhou", {
+          organization_id: f.organizationId,
+          message_id: f.messageId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return { agendado: false as const, porque: "não foi possível agendar o reenvio." };
       });
       if (reenvio.agendado) {
         logger.info("[falha-do-oficial] reenvio automático agendado", {

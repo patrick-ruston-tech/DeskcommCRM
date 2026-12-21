@@ -34,7 +34,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   const supabase = authz.supabase;
   const { data, error } = await supabase
     .from("meta_templates")
-    .select("id, name, language, status, parameter_format, components")
+    .select("id, name, language, status, parameter_format, components, category")
     .eq("organization_id", organizationId)
     .order("name");
   if (error) return fail("internal_error", error.message, 500, { requestId });

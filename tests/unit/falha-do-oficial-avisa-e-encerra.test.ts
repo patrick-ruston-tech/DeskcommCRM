@@ -55,7 +55,7 @@ function fakeAdmin(responder: (c: Chamada) => Resposta) {
         chamada.ops.push({ metodo, args });
         return builder;
       };
-      for (const m of ["select", "eq", "in", "neq", "order", "limit", "update", "insert"]) {
+      for (const m of ["select", "eq", "in", "neq", "or", "order", "limit", "update", "insert"]) {
         builder[m] = encadear(m);
       }
       builder.maybeSingle = () => {

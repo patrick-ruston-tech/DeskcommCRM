@@ -107,7 +107,9 @@ export function decidirReenvio(
       motivo: "limite_de_marketing",
       template_id: reserva,
       ...(passo.fallback_template_values ? { template_values: passo.fallback_template_values } : {}),
-      tentativa: 0,
+      // As tentativas por falha passageira SOMAM na cadeia inteira: trocar para a
+      // reserva não zera o teto de 3.
+      tentativa: anterior?.tentativa ?? 0,
       usou_reserva: true,
       esperaMs: 0,
     };
@@ -147,7 +149,9 @@ export async function reenvioDaMensagem(
     .from("send_ledger")
     .select("job_id")
     .eq("organization_id", organizationId)
-    .eq("crm_message_id", messageId)
+    // `crm_message_id` pode ficar nulo se o worker caiu antes de atualizar o
+    // ledger; a mensagem nasce com o id da linha do ledger (a chave da intenção).
+    .or(`crm_message_id.eq.${messageId},id.eq.${messageId}`)
     .limit(1);
   if (errLedger) throw new Error(errLedger.message);
   const jobId = ((ledger ?? []) as { job_id: string | null }[])[0]?.job_id;

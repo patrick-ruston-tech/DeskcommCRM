@@ -106,6 +106,7 @@ import {
   reenvioOficialSchema,
   type PassoDoReenvio,
 } from './reenvio-do-oficial';
+import { avisarEquipeDoFollowup } from './aviso-da-equipe-do-followup';
 import {
   classifyFollowupReply,
   planFollowupTiming,
@@ -2491,66 +2492,4 @@ async function runReenvioDoOficial(
     },
   });
   runLog.info('reenvio do oficial concluído', { desfecho, motivo: r.motivo, tentativa: r.tentativa });
-}
-
-/**
- * A TAREFA que o worker abre para a equipe (reenvio que não saiu, passo de
- * modelo que não pôde sair). O módulo de tarefas é carregado só aqui, para o
- * worker não pagá-lo no boot. Sem tarefa, o aviso vai para a Central: ele não
- * pode sumir. Nunca lança.
- */
-async function avisarEquipeDoFollowup(
-  pool: pg.Pool,
-  runLog: ReturnType<typeof withFields>,
-  a: {
-    organizationId: string;
-    contactId: string;
-    leadId: string | null;
-    enrollmentId: string;
-    /** `crm_tasks.followup_node_id`: marca o motivo, não um nó do grafo. */
-    marcador: string;
-    origem: string;
-    tituloNaCentral: string;
-    titulo: string;
-    descricao: string;
-  },
-): Promise<void> {
-  try {
-    const [{ criarTarefaDeAlerta }, { criarPorta }] = await Promise.all([
-      import('@/lib/tarefas/tarefa-de-alerta'),
-      import('@/lib/db'),
-    ]);
-    const tarefa = await criarTarefaDeAlerta(criarPorta(pool), {
-      organizationId: a.organizationId,
-      titulo: a.titulo,
-      descricao: a.descricao,
-      venceEmDias: 0,
-      prioridade: 'high',
-      leadId: a.leadId,
-      contactId: a.contactId,
-      origem: `followup:${a.enrollmentId}:${a.origem}`,
-      sourceKind: 'followup',
-      followupEnrollmentId: a.enrollmentId,
-      followupNodeId: a.marcador,
-    });
-    if (tarefa.ok) return;
-    runLog.warn('tarefa para a equipe não criada', { marcador: a.marcador, motivo: tarefa.codigo });
-  } catch (err) {
-    runLog.warn('criar a tarefa para a equipe lançou', {
-      marcador: a.marcador,
-      error: err instanceof Error ? err.message.slice(0, 160) : 'erro desconhecido',
-    });
-  }
-  try {
-    await pool.query(
-      `insert into agent_inbox_items (organization_id, kind, severity, title, body, ref_kind, ref_id)
-       values ($1, 'followup_dead', 'warn', $2, $3, 'followup_enrollment', $4)`,
-      [a.organizationId, a.tituloNaCentral, a.descricao, a.enrollmentId],
-    );
-  } catch (err) {
-    runLog.error('aviso na Central também falhou', {
-      marcador: a.marcador,
-      error: err instanceof Error ? err.message.slice(0, 160) : 'erro desconhecido',
-    });
-  }
 }

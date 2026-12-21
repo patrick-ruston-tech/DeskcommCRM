@@ -170,7 +170,7 @@ function fakeAdmin(responder: (c: Chamada) => Resposta) {
         chamada.ops.push({ metodo, args });
         return builder;
       };
-      for (const m of ["select", "eq", "in", "neq", "order", "limit", "update", "insert"]) builder[m] = encadear(m);
+      for (const m of ["select", "eq", "in", "neq", "or", "order", "limit", "update", "insert"]) builder[m] = encadear(m);
       builder.maybeSingle = () => {
         chamada.ops.push({ metodo: "maybeSingle", args: [] });
         return Promise.resolve(responder(chamada));
@@ -203,6 +203,10 @@ interface CenaDoBanco {
   reenvioAnterior?: Partial<ReenvioOficial>;
   reservaJaAgendada?: boolean;
   semJobOriginal?: boolean;
+  /** A falha desta mensagem já foi tratada (webhook repetido). */
+  falhaJaTratada?: boolean;
+  /** A leitura do grafo dá erro de banco. */
+  erroNoGrafo?: boolean;
 }
 
 function responderPara(cena: CenaDoBanco) {
@@ -244,10 +248,13 @@ function responderPara(cena: CenaDoBanco) {
     }
     if (c.tabela === "followup_enrollments")
       return { data: { id: "insc-1", status: "active", current_node_id: "w1", lead_id: "lead-1", version_id: "v-1" }, error: null };
-    if (c.tabela === "followup_flow_versions") return { data: { graph: GRAFO }, error: null };
+    if (c.tabela === "followup_flow_versions")
+      return cena.erroNoGrafo ? { data: null, error: { message: "timeout" } } : { data: { graph: GRAFO }, error: null };
     if (c.tabela === "followup_enrollment_events") {
       const evento = argDe(c, "insert") as { event_type: string };
       if (evento.event_type === "oficial_reenvio_agendado" && cena.reservaJaAgendada)
+        return { data: null, error: { message: "duplicate key", code: "23505" } };
+      if (evento.event_type === "oficial_falha_de_entrega" && cena.falhaJaTratada)
         return { data: null, error: { message: "duplicate key", code: "23505" } };
       return { data: null, error: null };
     }
@@ -336,7 +343,7 @@ describe("tratarFalhaDoOficial com reenvio", () => {
     channelSessionId: "canal-oficial",
     messageId,
     contactId: "contato-1",
-    telefone: "+5512999993250",
+    telefone: "+5511900000000",
     codigo,
     tituloDaMeta: "Message undeliverable",
   });
@@ -395,8 +402,8 @@ function portas(over: Partial<PortasDoReenvio> = {}) {
     depoisDaFalha: vi.fn(async () => ({ clienteEscreveu: false, equipeFalou: false })),
     resolverModelo: vi.fn(async () => ({
       tipo: "modelo_aprovado" as const,
-      body: "Olá Dáfine, recebemos seu cadastro",
-      modelo: { name: "macro_lead_confirmacao", language: "pt_BR", values: { "1": "Dáfine" } },
+      body: "Olá Fulana, recebemos seu cadastro",
+      modelo: { name: "macro_lead_confirmacao", language: "pt_BR", values: { "1": "Fulana" } },
     })),
     enviar: vi.fn(async () => "sent" as const),
     registrar: vi.fn(async () => undefined),
@@ -505,5 +512,50 @@ describe("o passo de modelo aceita a reserva de utilidade", () => {
       { id: "d0", type: "action", config: { mode: "template", template_id: MARKETING, fallback_template_id: UTILIDADE } },
     ] as never);
     expect(ids.sort()).toEqual([MARKETING, UTILIDADE].sort());
+  });
+});
+
+describe("o teto soma na cadeia inteira (1 reserva + 3 tentativas, nunca mais)", () => {
+  it("três passageiras no marketing, depois 131049: a reserva sai SEM zerar o contador", () => {
+    const anterior = { template_id: MARKETING, tentativa: 3, usou_reserva: false };
+    expect(decidirReenvio("131049", anterior, PASSO)).toMatchObject({
+      acao: "reenviar",
+      template_id: UTILIDADE,
+      tentativa: 3,
+      usou_reserva: true,
+    });
+  });
+
+  it("e a reserva que falha por passageira já não tem tentativa: tarefa", () => {
+    const anterior = { template_id: UTILIDADE, tentativa: 3, usou_reserva: true };
+    expect(decidirReenvio("131000", anterior, PASSO)).toMatchObject({ acao: "tarefa" });
+  });
+});
+
+describe("tratarFalhaDoOficial — repetição e erro no agendamento", () => {
+  const falhaDe = (codigo: string) => ({
+    organizationId: "org-1",
+    channelSessionId: "canal-oficial",
+    messageId: "msg-1",
+    contactId: "contato-1",
+    telefone: "+5511900000000",
+    codigo,
+    tituloDaMeta: null,
+  });
+
+  it("webhook repetido da mesma falha: ja_tratada, nenhum job novo", async () => {
+    const { admin, chamadas } = fakeAdmin(responderPara({ origem: "trilha", falhaJaTratada: true }));
+    const r = await tratarFalhaDoOficial(admin, { porta: {} as never, agora: () => AGORA, criarTarefa: vi.fn() }, falhaDe("131049"));
+    expect(r).toBe("ja_tratada");
+    expect(chamadas.some((c) => c.tabela === "job_queue" && tem(c, "insert"))).toBe(false);
+  });
+
+  it("erro de banco ao agendar: a tarefa nasce com o motivo, o aviso não some", async () => {
+    const { admin } = fakeAdmin(responderPara({ origem: "trilha", erroNoGrafo: true }));
+    const criarTarefa = vi.fn(async () => ({ ok: true as const, tarefa_id: "t-1", assigned_to: null }));
+    const r = await tratarFalhaDoOficial(admin, { porta: {} as never, agora: () => AGORA, criarTarefa }, falhaDe("131049"));
+    expect(r).toBe("tarefa_criada");
+    const pedidoDaTarefa = criarTarefa.mock.calls[0]![1] as { descricao: string };
+    expect(pedidoDaTarefa.descricao).toContain("Reenvio automático não feito: não foi possível agendar o reenvio.");
   });
 });
