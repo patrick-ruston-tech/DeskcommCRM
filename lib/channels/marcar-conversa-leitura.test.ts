@@ -13,10 +13,19 @@ vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: 
 import { marcarConversaComMensagem } from "./marcar-conversa";
 import { gravarMensagemDeGrupo, type EntradaDeGrupo, type IngestDeGrupoDb } from "@/lib/grupos/ingest";
 
-function adminFalso(naoLidas: number) {
+/**
+ * O banco dublado: `fn_mark_conversation_message` (4 args, repasse com `true`) e
+ * `fn_mark_conversation_message_leitura` (8012). `sem8012` simula o banco que
+ * ainda não recebeu a migration — a função nova não existe (PGRST202).
+ */
+function adminFalso(naoLidas: number, opcoes: { sem8012?: boolean } = {}) {
   const conversa = { unread_count_for_assignee: naoLidas };
-  const rpc = vi.fn(async (_fn: string, args: Record<string, unknown>) => {
-    if (args.p_direction === "outbound") conversa.unread_count_for_assignee = 0;
+  const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => {
+    if (fn === "fn_mark_conversation_message_leitura" && opcoes.sem8012) {
+      return { error: { code: "PGRST202", message: "Could not find the function" } };
+    }
+    const contaComoLeitura = fn === "fn_mark_conversation_message" ? true : args.p_conta_como_leitura === true;
+    if (args.p_direction === "outbound" && contaComoLeitura) conversa.unread_count_for_assignee = 0;
     if (args.p_direction === "inbound") conversa.unread_count_for_assignee += 1;
     return { error: null };
   });
@@ -47,10 +56,26 @@ function adminFalso(naoLidas: number) {
 const base = { organizationId: "org-1", conversationId: "conv-1", preview: "oi", at: "2026-12-18T12:00:00Z", canal: "zernio" };
 
 describe("carimbo de saída e a leitura (18/12)", () => {
-  it("⭐ saída que NÃO conta como leitura carimba e devolve as não lidas", async () => {
+  it("⭐ saída que NÃO conta como leitura: um carimbo só, atômico, sem zerar (8012)", async () => {
     const f = adminFalso(3);
     await marcarConversaComMensagem(f.admin, { ...base, direction: "outbound", contaComoLeitura: false });
     expect(f.rpc).toHaveBeenCalledTimes(1);
+    expect(f.rpc).toHaveBeenCalledWith(
+      "fn_mark_conversation_message_leitura",
+      expect.objectContaining({ p_conv: "conv-1", p_direction: "outbound", p_conta_como_leitura: false }),
+    );
+    // Nada de ler-e-devolver: o caminho atômico não toca a tabela pelo app.
+    expect((f.admin as unknown as { from: ReturnType<typeof vi.fn> }).from).not.toHaveBeenCalled();
+    expect(f.conversa.unread_count_for_assignee).toBe(3);
+  });
+
+  it("banco SEM a 8012: cai no caminho anterior (carimba e devolve) e não perde o carimbo", async () => {
+    const f = adminFalso(3, { sem8012: true });
+    await marcarConversaComMensagem(f.admin, { ...base, direction: "outbound", contaComoLeitura: false });
+    expect(f.rpc.mock.calls.map(([fn]) => fn)).toEqual([
+      "fn_mark_conversation_message_leitura",
+      "fn_mark_conversation_message",
+    ]);
     expect(f.conversa.unread_count_for_assignee).toBe(3);
   });
 

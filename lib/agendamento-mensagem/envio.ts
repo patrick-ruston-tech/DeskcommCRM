@@ -25,6 +25,8 @@ export interface AgendamentoParaEnvio {
   contact_id: string;
   channel_session_id: string;
   created_by_user_id: string | null;
+  /** Quando a pessoa escreveu (criou o agendamento) — a régua da leitura (19/12). */
+  created_at?: string | null;
   body: string;
   /** Só para série: a ocorrência é identificada pela data prevista, não só pelo agendamento. */
   recorrencia?: string | null;
@@ -78,6 +80,11 @@ export async function encaminharAgendamento(admin: SupabaseClient, ag: Agendamen
       organization_id: ag.organization_id,
       serviceBoundary: boundary,
       actor: { type: "webhook_source", id: chave },
+      // Quem agendou ESCREVEU a mensagem: ela conta como resposta humana para a
+      // leitura, sem pausar a IA (decisão de 19/12) — mas só responde ao que o
+      // lead tinha mandado ATÉ a pessoa escrever. O handler compara com a última
+      // mensagem do lead (decisão (b) de 20/12).
+      ...(ag.created_by_user_id && ag.created_at ? { escritaPorPessoaEm: ag.created_at } : {}),
       // O id da mensagem é o da ocorrência: se a rodada cair depois do envio e
       // antes de gravar o desfecho, a próxima reencontra a MESMA linha em vez de
       // mandar de novo (o handler devolve a linha já enviada no 23505).

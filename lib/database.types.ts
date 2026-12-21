@@ -17009,6 +17009,16 @@ export type Database = {
         Args: { p_at: string; p_conv: string; p_direction: string; p_preview: string };
         Returns: undefined;
       };
+      fn_mark_conversation_message_leitura: {
+        Args: {
+          p_at: string;
+          p_conta_como_leitura: boolean;
+          p_conv: string;
+          p_direction: string;
+          p_preview: string;
+        };
+        Returns: undefined;
+      };
       fn_meet_action: {
         Args: {
           p_action: string;
