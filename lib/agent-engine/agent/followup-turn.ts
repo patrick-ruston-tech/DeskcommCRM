@@ -100,6 +100,14 @@ import {
 import type { LeadStateRow } from './lead-state';
 import { loadReentryTemplate, pickReentryVariant } from './reentry-template';
 import {
+  MODO_DO_REENVIO_OFICIAL,
+  avisoDoPassoRecusado,
+  executarReenvioDoOficial,
+  reenvioOficialSchema,
+  type PassoDoReenvio,
+} from './reenvio-do-oficial';
+import { avisarEquipeDoFollowup } from './aviso-da-equipe-do-followup';
+import {
   classifyFollowupReply,
   planFollowupTiming,
   type EsperaParaPlanejar,
@@ -152,7 +160,10 @@ export const followupTurnPayloadSchema = z
     // 'retomada' = a equipe devolveu o atendimento ao agente e a última fala é
     // dela (lib/escalacao/retomada-ao-devolver.ts enfileira). O agente continua
     // de onde a pessoa parou — ver `runRetomadaAoDevolver`.
-    mode: z.enum(['agent', 'template', 'retomada']).optional(),
+    // 'reenvio_oficial' = o webhook de status agendou o reenvio de um modelo que a
+    // Meta recusou na entrega (ver `reenvio-do-oficial.ts`): envio avulso, fora do passo.
+    mode: z.enum(['agent', 'template', 'retomada', MODO_DO_REENVIO_OFICIAL]).optional(),
+    reenvio: reenvioOficialSchema.optional(),
     // Onda 5 (Task 5.1): turno DIRIGIDO POR FLUXO (lib/followup/engine.ts enfileira
     // este payload, campo a campo IDÊNTICO ao FollowupJobRequest.payload de lá).
     // Presente ⇒ ramo guardado em runFlowDrivenTurn; ausente ⇒ comportamento LEGADO
@@ -480,6 +491,10 @@ export function createFollowupTurnHandler(deps: FollowupTurnDeps) {
       throw new Error('job followup_turn sem contact_id — o CHECK da fila deveria impedir');
     }
     const payload = followupTurnPayloadSchema.parse(job.payload);
+    if (payload.mode === MODO_DO_REENVIO_OFICIAL) {
+      await runReenvioDoOficial(deps, job, pool, ctx, leadId);
+      return;
+    }
 
     const boundary = parseServiceBoundary(job.payload.service_boundary);
     await requireCurrentServiceBoundary(pool, boundary);
@@ -1166,6 +1181,22 @@ async function runFlowDrivenTurn(
     }
     if (passo !== null && passo.tipo === 'recusado') {
       runLog.info('passo do fluxo pulado — o modelo não pode sair', { motivo: passo.motivo });
+      // O passo não sai e a inscrição encerra com o motivo — e a equipe SABE
+      // (Macro, 7444: o {{1}} vazio por falta do empreendimento encerrava calado).
+      const { rows: donoRows } = await pool.query<{ lead_id: string | null }>(
+        `select lead_id from followup_enrollments where organization_id = $1 and id = $2 limit 1`,
+        [target.tenantId, enrollmentId],
+      );
+      await avisarEquipeDoFollowup(pool, runLog, {
+        organizationId: target.tenantId,
+        contactId: target.leadId,
+        leadId: donoRows[0]?.lead_id ?? null,
+        enrollmentId,
+        marcador: 'passo_recusado',
+        origem: 'passo_recusado',
+        tituloNaCentral: 'Uma mensagem do follow-up não pôde sair',
+        ...avisoDoPassoRecusado(passo.motivo),
+      });
       await complete(pool, { jobId: job.id, jobClaim: claimOfJob(job), organizationId: target.tenantId, enrollmentId, nodeId, result: { kind: 'skipped', reason: passo.motivo } });
       return;
     }
@@ -2343,4 +2374,122 @@ async function rescheduleReentry(
     payload: { ...input.payload, reschedule_of: input.jobId },
     staggerWindowMs: 0,
   });
+}
+
+/**
+ * O reenvio agendado pelo webhook de status (`mode: 'reenvio_oficial'`). A ordem
+ * das conferências mora em `executarReenvioDoOficial`; aqui ficam só as portas:
+ * banco, modelo aprovado e a MESMA cadeia de guardas do envio fixo. Não chama
+ * `completeFollowupTurn`: o reenvio não é passo, e o fluxo não anda por ele.
+ */
+async function runReenvioDoOficial(
+  deps: FollowupTurnDeps,
+  job: JobRow,
+  pool: pg.Pool,
+  ctx: { workerId: string },
+  leadId: string,
+): Promise<void> {
+  const tenantId = job.organization_id;
+  const r = reenvioOficialSchema.parse(job.payload.reenvio);
+  const clock = deps.clock ?? ((): Date => new Date());
+  const runLog = withFields(deps.log, { job_id: job.id, tenant_id: tenantId, lead_id: leadId, enrollment_id: r.enrollment_id });
+
+  // O alvo: a conversa do envio original, se o atendimento dela ainda é o mesmo.
+  let target: ReentrySendTarget | null = null;
+  const conferirAtendimento = async (): Promise<boolean> => {
+    try {
+      const boundary = parseServiceBoundary(job.payload.service_boundary);
+      if (boundary === null) return false;
+      await requireCurrentServiceBoundary(pool, boundary);
+      const { rows } = await pool.query<{ channel_session_id: string; archived_at: string | null; canal_desativado: string | null }>(
+        `select c.channel_session_id, to_jsonb(cs)->>'archived_at' as archived_at, to_jsonb(cs)->'metadata'->>'disabled' as canal_desativado from conversations c
+         join channel_sessions cs on cs.id=c.channel_session_id and cs.organization_id=c.organization_id
+         where c.organization_id=$1 and c.id=$2 and c.contact_id=$3`,
+        [tenantId, boundary.conversation_id, leadId],
+      );
+      const linha = rows[0];
+      if (!linha || linha.archived_at || linha.canal_desativado === 'true') return false;
+      target = { tenantId, leadId, conversationId: boundary.conversation_id, channelSessionId: linha.channel_session_id };
+      return true;
+    } catch (err) {
+      runLog.info('reenvio do oficial: o atendimento de origem não vale mais', {
+        error: err instanceof Error ? err.message.slice(0, 160) : 'erro desconhecido',
+      });
+      return false;
+    }
+  };
+
+  const desfecho = await executarReenvioDoOficial(r, {
+    async statusDaInscricao() {
+      const { rows } = await pool.query<{ status: string }>(
+        `select status from followup_enrollments where organization_id = $1 and id = $2 limit 1`,
+        [tenantId, r.enrollment_id],
+      );
+      return rows[0]?.status ?? null;
+    },
+    atendimentoAindaEoMesmo: conferirAtendimento,
+    async depoisDaFalha(desde) {
+      const { rows } = await pool.query<{ cliente: boolean; equipe: boolean }>(
+        `select
+           exists(select 1 from messages where organization_id = $1 and contact_id = $2
+                    and direction = 'inbound' and created_at > $3) as cliente,
+           exists(select 1 from messages where organization_id = $1 and contact_id = $2
+                    and direction = 'outbound' and sent_by_user_id is not null and created_at > $3) as equipe`,
+        [tenantId, leadId, desde.toISOString()],
+      );
+      return { clienteEscreveu: rows[0]?.cliente === true, equipeFalou: rows[0]?.equipe === true };
+    },
+    async resolverModelo(): Promise<PassoDoReenvio | null> {
+      if (target === null) return null;
+      const passo = await resolveModeloAprovado(
+        pool,
+        tenantId,
+        target.channelSessionId,
+        r.template_id,
+        { contactId: leadId, variaveis: r.template_values },
+        { agora: clock(), renovar: deps.renovarEspelhoDosModelos ?? renovarEspelhoDosModelos },
+      );
+      if (passo === null) return null;
+      if (passo.tipo === 'modelo_aprovado') {
+        const { name, language, values } = passo.modelo;
+        return { tipo: 'modelo_aprovado', body: passo.body, modelo: { name, language, values } };
+      }
+      if (passo.tipo === 'recusado') return { tipo: 'recusado', motivo: passo.motivo };
+      return { tipo: 'recusado', motivo: 'o modelo escolhido não é um modelo aprovado do WhatsApp.' };
+    },
+    async enviar(passo) {
+      if (target === null) return 'skipped';
+      const envio = await sendFixedOutbound(deps, job, pool, ctx, clock, target, passo.body, false, passo.modelo);
+      return envio.kind;
+    },
+    async registrar(evento, detalhe) {
+      try {
+        await pool.query(
+          `insert into followup_enrollment_events
+             (organization_id, enrollment_id, node_id, event_type, payload, idempotency_key)
+           values ($1, $2, $3, $4, $5, $6)
+           on conflict (enrollment_id, idempotency_key) where idempotency_key is not null do nothing`,
+          [tenantId, r.enrollment_id, r.node_id, evento, { ...detalhe, job_id: job.id }, `${evento}:${job.id}`],
+        );
+      } catch (err) {
+        runLog.warn('reenvio do oficial: rastro na linha do tempo não entrou', {
+          evento,
+          error: err instanceof Error ? err.message.slice(0, 160) : 'erro desconhecido',
+        });
+      }
+    },
+    async avisarEquipe(aviso) {
+      await avisarEquipeDoFollowup(pool, runLog, {
+        organizationId: tenantId,
+        contactId: leadId,
+        leadId: r.lead_id ?? null,
+        enrollmentId: r.enrollment_id,
+        marcador: 'falha_oficial:reenvio',
+        origem: 'reenvio_oficial',
+        tituloNaCentral: 'O reenvio automático do WhatsApp oficial não saiu',
+        ...aviso,
+      });
+    },
+  });
+  runLog.info('reenvio do oficial concluído', { desfecho, motivo: r.motivo, tentativa: r.tentativa });
 }

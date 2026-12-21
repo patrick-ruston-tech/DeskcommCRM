@@ -57,6 +57,15 @@ vi.mock("@/lib/agent-engine/agent/inbound-turn", async (original) => ({
   ...(await original<typeof import("@/lib/agent-engine/agent/inbound-turn")>()),
   runAgentTurn,
 }));
+// O passo recusado abre TAREFA para a equipe (7444): o módulo de tarefas é
+// carregado na hora pelo worker; aqui ele é o espião.
+const criarTarefaDeAlerta = vi.fn(async (_db: unknown, _pedido: Record<string, unknown>) => ({
+  ok: true as const,
+  tarefa_id: "t-1",
+  assigned_to: null,
+}));
+vi.mock("@/lib/tarefas/tarefa-de-alerta", () => ({ criarTarefaDeAlerta }));
+vi.mock("@/lib/db", () => ({ criarPorta: (pool: unknown) => pool }));
 vi.mock("@/lib/agent-engine/edge/crm/send-ledger", () => ({
   resultadoDoEnvioDoFollowup: vi.fn(async () => ({ kind: "sent" })),
 }));
@@ -470,6 +479,44 @@ describe("passo `template` com variáveis, preenchidas pelo contato e pelo negó
     const r = resultado(completeFollowupTurn);
     expect(r.kind).toBe("skipped");
     expect(r.reason).toContain('campo "produto_nome" do negócio');
+  });
+
+  it("⭐ campo vazio (o {{1}} da Macro): além de encerrar, abre UMA tarefa para a equipe ANTES de concluir o passo", async () => {
+    criarTarefaDeAlerta.mockClear();
+    const { d, completeFollowupTurn } = deps();
+    const pool = fakePool({
+      modelo: { status: "APPROVED", texto: PEDIDO },
+      contato: { name: "Maria" },
+      negocio: { preco_texto: "R$ 189,90" },
+    }) as unknown as { query: ReturnType<typeof vi.fn> };
+    await criarHandler(d)(job({ template_id: MODELO_ID, template_values: MAPA }), pool as never, { workerId: "w1" });
+
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    expect(criarTarefaDeAlerta).toHaveBeenCalledTimes(1);
+    const pedido = criarTarefaDeAlerta.mock.calls[0]![1];
+    expect(pedido).toMatchObject({
+      organizationId: ORG,
+      contactId: LEAD,
+      followupEnrollmentId: "11111111-1111-4111-8111-111111111111",
+      followupNodeId: "passo_recusado",
+      sourceKind: "followup",
+      titulo: "Follow-up de {{contact.name}} parado: a mensagem não pôde sair",
+    });
+    expect(String(pedido.descricao)).toContain('campo "produto_nome" do negócio');
+    // A busca da tarefa já aberta (sem empilhar no job reprocessado) roda antes.
+    const sqls = pool.query.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => /from crm_tasks/.test(s))).toBe(true);
+    // A tarefa nasce ANTES do desfecho do passo: o `complete` não pode pular o aviso.
+    expect(criarTarefaDeAlerta.mock.invocationCallOrder[0]!).toBeLessThan(completeFollowupTurn.mock.invocationCallOrder[0]!);
+    expect(resultado(completeFollowupTurn).kind).toBe("skipped");
+  });
+
+  it("controle: passo que SAI não abre tarefa nenhuma", async () => {
+    criarTarefaDeAlerta.mockClear();
+    const { d, completeFollowupTurn } = deps();
+    await criarHandler(d)(job({ template_id: MODELO_ID }), fakePool({ modelo: { status: "APPROVED" }, ultimoInboundHa: 72 }), { workerId: "w1" });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+    expect(criarTarefaDeAlerta).not.toHaveBeenCalled();
   });
 
   it("contato sem nome de gente (só o número): o {{1}} do nome não sai em branco", async () => {

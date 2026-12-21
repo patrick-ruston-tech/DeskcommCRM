@@ -51,19 +51,27 @@ function SeletorDeModelo({
   onChange,
   permiteVazio,
   soAprovados,
+  aceitaVariaveis = false,
+  soUtilidade = false,
 }: {
   id: string;
   valor: string;
   onChange: (templateId: string) => void;
   permiteVazio: boolean;
   soAprovados: boolean;
+  /** A reserva do modo modelo tem mapa próprio: modelo com variável serve a ela. */
+  aceitaVariaveis?: boolean;
+  /** A reserva do 131049: modelo de MARKETING bateria no mesmo limite, então só UTILITY. */
+  soUtilidade?: boolean;
 }) {
   const t = useT();
   const textos = useMessageTemplates();
   const aprovados = useModelosAprovadosDoFluxo();
   const prontos = soAprovados ? [] : (textos.data ?? []);
   // O plano B da IA não tem mapa de variáveis: só modelo sem variável serve a ele.
-  const doCanal = (aprovados.data ?? []).filter((m) => !soAprovados || m.variaveis.length === 0);
+  const doCanal = (aprovados.data ?? [])
+    .filter((m) => !soAprovados || aceitaVariaveis || m.variaveis.length === 0)
+    .filter((m) => !soUtilidade || (m.categoria ?? "").toUpperCase() === "UTILITY");
 
   // Seguimento do #3056: o id gravado que não está em nenhuma das listas (fluxo
   // importado de outra conta, modelo apagado) deixava o seletor EM BRANCO, sem
@@ -314,6 +322,11 @@ export function ActionForm({
   const [templateValues, setTemplateValues] = useState<VariaveisDoModelo>(
     config.mode === "template" ? (config.template_values ?? {}) : {},
   );
+  // O modelo de UTILIDADE de reserva do modo modelo (recusa por limite de marketing).
+  const [reservaId, setReservaId] = useState(config.mode === "template" ? (config.fallback_template_id ?? "") : "");
+  const [reservaValues, setReservaValues] = useState<VariaveisDoModelo>(
+    config.mode === "template" ? (config.fallback_template_values ?? {}) : {},
+  );
   const aprovados = useModelosAprovadosDoFluxo();
   const variaveisDe = (id: string) => aprovados.data?.find((m) => m.id === id)?.variaveis ?? [];
   // #2734 — mídia OPCIONAL do passo: com uma imagem, um vídeo, um áudio ou um
@@ -371,6 +384,8 @@ export function ActionForm({
     fallbackTemplateId: string;
     templateId: string;
     templateValues: VariaveisDoModelo;
+    reservaId: string;
+    reservaValues: VariaveisDoModelo;
   }) => {
     // Só as variáveis do modelo escolhido: trocar de modelo não carrega o mapa do
     // anterior. Sem a lista carregada não se poda nada — podar às cegas apagaria
@@ -380,6 +395,11 @@ export function ActionForm({
       aprovados.data === undefined
         ? next.templateValues
         : Object.fromEntries(Object.entries(next.templateValues).filter(([chave]) => chaves.includes(chave)));
+    const chavesDaReserva = variaveisDe(next.reservaId).map((v) => v.chave);
+    const mapaDaReserva =
+      aprovados.data === undefined
+        ? next.reservaValues
+        : Object.fromEntries(Object.entries(next.reservaValues).filter(([chave]) => chavesDaReserva.includes(chave)));
     // Caixa vazia (a que o botão "Redação" acabou de abrir) não vira variação:
     // mandá-la crua reprovaria o schema inteiro e a tela não gravaria o texto.
     const redacoesExtras = next.variacoes.map((redacao) => redacao.trim()).filter((redacao) => redacao.length > 0);
@@ -405,6 +425,10 @@ export function ActionForm({
               mode: "template" as const,
               template_id: next.templateId,
               ...(Object.keys(mapa).length > 0 ? { template_values: mapa } : {}),
+              ...(next.reservaId.trim() ? { fallback_template_id: next.reservaId } : {}),
+              ...(next.reservaId.trim() && Object.keys(mapaDaReserva).length > 0
+                ? { fallback_template_values: mapaDaReserva }
+                : {}),
             };
     const parsed = actionConfigSchema.safeParse(candidate);
     if (!parsed.success) {
@@ -486,8 +510,11 @@ export function ActionForm({
     fallbackTemplateId,
     templateId,
     templateValues,
+    reservaId,
+    reservaValues,
   };
   const variaveisDoEscolhido = variaveisDe(templateId);
+  const variaveisDaReserva = variaveisDe(reservaId);
   // O anexo que a tela mostra: o caminho subido vence a URL, como no envio.
   const anexoAtual = mediaStoragePath !== "" ? mediaStoragePath : mediaUrl;
   const avaliacaoDoAnexo = anexoAtual === "" ? null : tipoDaMidiaDoPasso(anexoAtual);
@@ -740,6 +767,33 @@ export function ActionForm({
           <p className="text-xs text-text-muted">
             {t("Depois de 24 horas sem resposta do cliente, só um modelo aprovado no WhatsApp chega até ele.")}
           </p>
+          <div className="space-y-2">
+            <Label htmlFor="action-template-reserva">
+              {t("Se o WhatsApp recusar este modelo pelo limite de marketing, mandar uma vez este modelo de utilidade")}
+            </Label>
+            <SeletorDeModelo
+              id="action-template-reserva"
+              valor={reservaId}
+              permiteVazio
+              soAprovados
+              aceitaVariaveis
+              soUtilidade
+              onChange={(v) => {
+                setReservaId(v);
+                commit({ mode, ...fields, reservaId: v });
+              }}
+            />
+            {reservaId !== "" && variaveisDaReserva.length > 0 && (
+              <MapaDeVariaveis
+                variaveis={variaveisDaReserva}
+                valor={reservaValues}
+                onChange={(next) => {
+                  setReservaValues(next);
+                  commit({ mode, ...fields, reservaValues: next });
+                }}
+              />
+            )}
+          </div>
           {/* #5277 — a mídia da Resposta rápida vai junto: antes, só o texto saía
               e a imagem/o áudio ficavam de fora sem aviso. */}
           <p className="text-xs text-text-muted">

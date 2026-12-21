@@ -36,6 +36,8 @@ export interface LinhaDeModeloDoCanal {
   status: string;
   parameter_format: string | null;
   components: unknown;
+  /** A categoria da Meta (MARKETING, UTILITY, AUTHENTICATION). Ausente em linha antiga. */
+  category?: string | null;
 }
 
 export interface ModeloAprovadoDoFluxo {
@@ -47,6 +49,8 @@ export interface ModeloAprovadoDoFluxo {
   texto: string;
   /** As variáveis, na ordem do modelo. Vazio = modelo sem variável. */
   variaveis: VariavelDoModelo[];
+  /** A categoria da Meta, quando a linha traz: a reserva do 131049 só aceita UTILITY. */
+  categoria?: string | null;
 }
 
 export interface VariavelDoModelo {
@@ -87,6 +91,7 @@ export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloApr
         depois: slot.contextAfter,
         noCabecalho: slot.address.kind === "header",
       })),
+      ...(l.category !== undefined ? { categoria: l.category } : {}),
     });
   }
   return saida;

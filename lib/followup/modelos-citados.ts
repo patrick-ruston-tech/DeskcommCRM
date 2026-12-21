@@ -31,6 +31,7 @@ export function idsDeModeloCitados(nodes: readonly FlowNode[]): string[] {
     if (node.type !== "action") continue;
     const cfg = node.config;
     if (cfg.mode === "template" && cfg.template_id) ids.add(cfg.template_id);
+    if (cfg.mode === "template" && cfg.fallback_template_id) ids.add(cfg.fallback_template_id);
     if (cfg.mode === "ai_message" && cfg.fallback_template_id) ids.add(cfg.fallback_template_id);
   }
   return [...ids];
