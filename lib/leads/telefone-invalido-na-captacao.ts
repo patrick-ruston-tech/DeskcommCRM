@@ -63,7 +63,10 @@ export async function avisarCaptacaoSemTelefone(
     titulo,
     descricao,
     venceEmDias: 0,
-    prioridade: "urgent",
+    // Telefone que veio e não serve é defeito do formulário (urgente: a pessoa
+    // acha que deixou o WhatsApp). Sem telefone nenhum, o cadastro pode ter
+    // sido só por e-mail: prioridade alta, não urgente.
+    prioridade: c.telefoneBruto ? "urgent" : "high",
     leadId: c.leadId,
     contactId: c.contactId,
     origem: ORIGEM_DA_TAREFA_DE_TELEFONE,

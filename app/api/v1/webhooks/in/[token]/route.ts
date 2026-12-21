@@ -1565,17 +1565,35 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   // SEM TELEFONE UTILIZÁVEL = FORA DA RÉGUA, COM AVISO. O número inválido não
   // chega ao contato (`normalizePhoneBR` devolve null e o bruto fica em
   // `raw_phone`), então nenhum WhatsApp sai. Sem a tarefa, o card ficava
-  // parado sem ninguém saber (20/12, LP Tabatinga v5). Nunca lança.
-  if (!mapped.phone) {
-    const bruto = mapped.source_metadata.raw_phone;
-    await avisarCaptacaoSemTelefone(portaDaAplicacao(), {
-      organizationId: source.organization_id,
-      leadId: String(lead.id),
-      contactId: contactId ?? null,
-      telefoneBruto: typeof bruto === "string" && bruto.trim() ? bruto.trim() : null,
-      fonte: (source.name as string | null) ?? "Fonte sem nome",
-      requestId,
-    });
+  // parado sem ninguém saber (20/12, LP Tabatinga v5). Só quando o contato
+  // FINAL também não tem telefone (o reaproveitado pelo e-mail pode ter), e
+  // nunca para quem negou o consentimento no formulário. Nunca lança.
+  const consentimentoNegadoNoEnvio =
+    respondiMapped != null &&
+    respondiMapped.consent.detectedVia !== "not_found" &&
+    !respondiMapped.consent.granted;
+  if (!mapped.phone && !consentimentoNegadoNoEnvio) {
+    let contatoTemTelefone = false;
+    if (contactId) {
+      const { data: fichaFinal } = await admin
+        .from("contacts")
+        .select("phone_number")
+        .eq("organization_id", source.organization_id)
+        .eq("id", contactId)
+        .maybeSingle();
+      contatoTemTelefone = Boolean((fichaFinal as { phone_number?: string | null } | null)?.phone_number);
+    }
+    if (!contatoTemTelefone) {
+      const bruto = mapped.source_metadata.raw_phone;
+      await avisarCaptacaoSemTelefone(portaDaAplicacao(), {
+        organizationId: source.organization_id,
+        leadId: String(lead.id),
+        contactId: contactId ?? null,
+        telefoneBruto: typeof bruto === "string" && bruto.trim() ? bruto.trim() : null,
+        fonte: (source.name as string | null) ?? "Fonte sem nome",
+        requestId,
+      });
+    }
   }
 
   // ELEGIBILIDADE DA IA (caso 1): uma submissão do Respondi é uma origem

@@ -36,12 +36,25 @@ describe("normalizePhoneBR — a régua E.164 BR", () => {
     ["+553284793302", "+5532984793302"],
     ["+14155550123", "+14155550123"],
     ["+351912345678", "+351912345678"],
+    // Internacionais de verdade não podem ser barrados (cadastro manual também usa).
+    ["+442079460958", "+442079460958"],
+    ["+5491123456789", "+5491123456789"],
+    ["+4930123456", "+4930123456"],
+    ["+33612345678", "+33612345678"],
+    ["+61412345678", "+61412345678"],
+    ["+8613800138000", "+8613800138000"],
+    ["+298123456", "+298123456"],
+    ["+50012345", "+50012345"],
   ])("aceita %s → %s", (bruto, esperado) => {
     expect(normalizePhoneBR(bruto)).toBe(esperado);
   });
 
   it.each([
     ["+15999962", "o caso de 20/12: + e 8 dígitos"],
+    ["+21999962", "+ e 8 dígitos com DDD 21"],
+    ["+31999962", "+ e 8 dígitos com DDD 31"],
+    ["+61999962", "+ e 8 dígitos com DDD 61"],
+    ["+819999962", "+ e 9 dígitos com DDD 81"],
     ["+1599996762", "+1 com 10 dígitos"],
     ["+55129999", "+55 curto"],
     ["+5501999996762", "DDD que começa em 0"],
@@ -70,11 +83,11 @@ describe("lead sem telefone utilizável: tarefa urgente, para hoje", () => {
     expect(t.titulo).toContain("sem telefone");
   });
 
-  it("pede a tarefa ao dono do negócio, urgente e para hoje", async () => {
+  it("telefone inválido: tarefa urgente, para hoje", async () => {
     const criar = vi.fn(async () => ({ ok: true as const, tarefa_id: "t1", assigned_to: "u1" }));
     await avisarCaptacaoSemTelefone(
       {} as never,
-      { organizationId: "org-1", leadId: "lead-1", contactId: null, telefoneBruto: null, fonte: "LP" },
+      { organizationId: "org-1", leadId: "lead-1", contactId: null, telefoneBruto: "+15999962", fonte: "LP" },
       criar,
     );
     expect(criar).toHaveBeenCalledWith(
@@ -87,6 +100,16 @@ describe("lead sem telefone utilizável: tarefa urgente, para hoje", () => {
         origem: ORIGEM_DA_TAREFA_DE_TELEFONE,
       }),
     );
+  });
+
+  it("sem telefone nenhum: prioridade alta, não urgente (o formulário pode ser só de e-mail)", async () => {
+    const criar = vi.fn(async () => ({ ok: true as const, tarefa_id: "t1", assigned_to: "u1" }));
+    await avisarCaptacaoSemTelefone(
+      {} as never,
+      { organizationId: "org-1", leadId: "lead-1", contactId: null, telefoneBruto: null, fonte: "LP" },
+      criar,
+    );
+    expect(criar).toHaveBeenCalledWith({}, expect.objectContaining({ prioridade: "high", venceEmDias: 0 }));
   });
 });
 

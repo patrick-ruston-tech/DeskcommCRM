@@ -81,6 +81,7 @@ interface Cena {
   statusDaInscricao: string;
   eventoJaExiste: boolean;
   erroNaTrilha?: boolean;
+  tarefaAberta?: boolean;
 }
 
 function responderPara(cena: Cena) {
@@ -106,6 +107,7 @@ function responderPara(cena: Cena) {
       return { data: null, error: null };
     }
     if (c.tabela === "messages") return { data: { template_name: "macro_sem_d0_sjc_litoral" }, error: null };
+    if (c.tabela === "crm_tasks") return { data: cena.tarefaAberta ? [{ id: "t-aberta" }] : [], error: null };
     return { data: null, error: null };
   };
 }
@@ -201,6 +203,53 @@ describe("tratarFalhaDoOficial", () => {
     expect(chamadas.some((c) => c.tabela === "followup_enrollments" && tem(c, "update"))).toBe(false);
     expect(chamadas.some((c) => c.tabela === "contacts" && tem(c, "update"))).toBe(false);
     expect(((criarTarefa.mock.calls[0] as unknown[])[1] as { prioridade: string }).prioridade).toBe("high");
+  });
+
+  it("131049 de novo no passo seguinte: com a tarefa ainda aberta, não empilha outra", async () => {
+    const { admin, chamadas } = fakeAdmin(
+      responderPara({ vinculo: true, statusDaInscricao: "active", eventoJaExiste: false, tarefaAberta: true }),
+    );
+    const criarTarefa = vi.fn();
+
+    const desfecho = await tratarFalhaDoOficial(admin, { porta: {} as never, criarTarefa }, falha("131049"));
+
+    expect(desfecho).toBe("tarefa_ja_aberta");
+    expect(criarTarefa).not.toHaveBeenCalled();
+    const busca = chamadas.find((c) => c.tabela === "crm_tasks")!;
+    expect(busca.ops).toContainEqual({ metodo: "eq", args: ["followup_node_id", "falha_oficial:limite_de_marketing"] });
+  });
+
+  it("a tarefa não nasce: o aviso vai para a Central, não morre no log", async () => {
+    const { admin, chamadas } = fakeAdmin(
+      responderPara({ vinculo: true, statusDaInscricao: "active", eventoJaExiste: false }),
+    );
+    const criarTarefa = vi.fn(async () => ({ ok: false as const, codigo: "falha" as const }));
+
+    const desfecho = await tratarFalhaDoOficial(admin, { porta: {} as never, criarTarefa }, falha("130472"));
+
+    expect(desfecho).toBe("tarefa_nao_criada");
+    const aviso = chamadas.find((c) => c.tabela === "agent_inbox_items")!;
+    expect(argDe(aviso, "insert")).toMatchObject({
+      organization_id: ORG,
+      kind: "followup_dead",
+      ref_kind: "followup_enrollment",
+      ref_id: "insc-1",
+    });
+  });
+
+  it("a tarefa fica presa à inscrição, como tarefa de fluxo", async () => {
+    const { admin } = fakeAdmin(
+      responderPara({ vinculo: true, statusDaInscricao: "active", eventoJaExiste: false }),
+    );
+    const criarTarefa = vi.fn(async () => ({ ok: true as const, tarefa_id: "t1", assigned_to: null }));
+
+    await tratarFalhaDoOficial(admin, { porta: {} as never, criarTarefa }, falha("2"));
+
+    expect((criarTarefa.mock.calls[0] as unknown[])[1]).toMatchObject({
+      sourceKind: "followup",
+      followupEnrollmentId: "insc-1",
+      followupNodeId: "falha_oficial:transitoria",
+    });
   });
 
   it("a mesma falha reentregue não cria a segunda tarefa nem encerra de novo", async () => {

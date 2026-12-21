@@ -55,6 +55,7 @@ import { samePhone } from "@/lib/channels/phone-variants";
 import { logger } from "@/lib/logger";
 import { criarTarefaDeAlerta } from "@/lib/tarefas/tarefa-de-alerta";
 import type { PrioridadeDaTarefa } from "@/lib/tarefas/tipos";
+import { ORIGEM_FLUXO_DE_FOLLOWUP } from "@/lib/tarefas/vocabulario-de-origem";
 
 export type ClasseDaFalhaDoOficial =
   | "numero_sem_whatsapp"
@@ -197,9 +198,15 @@ export type DesfechoDaFalha =
   | "sem_contato"
   | "fora_do_fluxo"
   | "ja_tratada"
+  | "tarefa_ja_aberta"
   | "tarefa_criada"
   | "tarefa_nao_criada"
   | "erro";
+
+/** O `followup_node_id` da tarefa do alerta: marca a classe, não um nó do grafo. */
+export function marcadorDaTarefa(classe: ClasseDaFalhaDoOficial): string {
+  return `falha_oficial:${classe}`;
+}
 
 interface Vinculo {
   enrollment_id: string;
@@ -370,6 +377,21 @@ export async function tratarFalhaDoOficial(
       modelo: (msg as { template_name: string | null } | null)?.template_name ?? null,
       telefone: f.telefone,
     });
+    // Uma tarefa ABERTA por inscrição e classe. No 131049 a régua segue, e o
+    // próximo modelo de marketing tende a bater no mesmo limite: sem isto, cada
+    // passo empilharia mais uma tarefa igual para o mesmo contato.
+    const marcador = marcadorDaTarefa(classe);
+    const { data: abertas, error: errAbertas } = await admin
+      .from("crm_tasks")
+      .select("id")
+      .eq("organization_id", f.organizationId)
+      .eq("followup_enrollment_id", vinculo.enrollment_id)
+      .eq("followup_node_id", marcador)
+      .in("status", ["pending", "in_progress"])
+      .limit(1);
+    if (errAbertas) throw new Error(errAbertas.message);
+    if ((abertas ?? []).length > 0) return "tarefa_ja_aberta";
+
     const leadId = await negocioDaTarefa(admin, f, inscricao);
     const tarefa = await criarTarefa(deps.porta, {
       organizationId: f.organizationId,
@@ -380,6 +402,12 @@ export async function tratarFalhaDoOficial(
       leadId,
       contactId: f.contactId,
       origem: `followup:${vinculo.enrollment_id}:falha_oficial`,
+      // A tarefa aparece como "Criada por um fluxo de follow-up" e fica presa à
+      // inscrição. O "nó" é um marcador da classe (não existe no grafo): é o
+      // que a busca acima usa, e nenhuma condição `task_status` o cita.
+      sourceKind: ORIGEM_FLUXO_DE_FOLLOWUP,
+      followupEnrollmentId: vinculo.enrollment_id,
+      followupNodeId: marcador,
       ...(f.requestId ? { requestId: f.requestId } : {}),
     });
     logger.info("[falha-do-oficial] falha de entrega tratada", {
@@ -390,7 +418,33 @@ export async function tratarFalhaDoOficial(
       classe,
       tarefa: tarefa.ok ? "criada" : tarefa.codigo,
     });
-    return tarefa.ok ? "tarefa_criada" : "tarefa_nao_criada";
+    if (tarefa.ok) return "tarefa_criada";
+
+    // A tarefa não nasceu: o aviso não pode morrer aqui (a mensagem já está
+    // `failed` e a reentrega da Meta não volta a entrar). Vai para a Central.
+    logger.error("[falha-do-oficial] tarefa do alerta não criada", {
+      organization_id: f.organizationId,
+      enrollment_id: vinculo.enrollment_id,
+      message_id: f.messageId,
+      motivo: tarefa.codigo,
+    });
+    const { error: errAviso } = await admin.from("agent_inbox_items").insert({
+      organization_id: f.organizationId,
+      kind: "followup_dead",
+      severity: "warn",
+      title: "O WhatsApp oficial não entregou uma mensagem do follow-up",
+      body: `${texto.descricao} (A tarefa automática não pôde ser criada: ${tarefa.codigo}.)`,
+      ref_kind: "followup_enrollment",
+      ref_id: vinculo.enrollment_id,
+    });
+    if (errAviso) {
+      logger.error("[falha-do-oficial] aviso na Central também falhou", {
+        organization_id: f.organizationId,
+        enrollment_id: vinculo.enrollment_id,
+        error: errAviso.message,
+      });
+    }
+    return "tarefa_nao_criada";
   } catch (err) {
     logger.warn("[falha-do-oficial] tratamento da falha não concluído", {
       organization_id: f.organizationId,

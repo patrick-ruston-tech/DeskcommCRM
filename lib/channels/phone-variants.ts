@@ -118,6 +118,30 @@ function nacionalBRValido(nacional: string): boolean {
 }
 
 /**
+ * Países cujo número inteiro (código + assinante) cabe em 8 ou 9 dígitos:
+ * Groenlândia, Ilhas Faroé, Malvinas, Belize, e ilhas do Pacífico. Fora deles,
+ * um número de verdade tem 10 dígitos ou mais.
+ */
+const PAISES_DE_NUMERO_CURTO = [
+  "298", "299", "500", "501", "674", "676", "677", "678", "680", "682", "683",
+  "686", "688", "690", "691", "692",
+] as const;
+
+/**
+ * Um número estrangeiro (com `+`, fora de +55 e +1) tem forma de telefone?
+ *
+ * O E.164 vai até 15 dígitos. O mínimo é 10, porque com 8 ou 9 o "+" seguido
+ * de DDD e começo de celular brasileiro (`+21999962`, `+61999962`, o que a
+ * máscara de formulário deixa passar) virava número de outro país. Os poucos
+ * países de numeração curta são a exceção, pelo código.
+ */
+function internacionalPlausivel(digits: string): boolean {
+  if (!/^\d{8,15}$/.test(digits)) return false;
+  if (digits.length >= 10) return true;
+  return PAISES_DE_NUMERO_CURTO.some((codigo) => digits.startsWith(codigo));
+}
+
+/**
  * Normaliza telefone BR para E.164 com o nono dígito no celular.
  *
  * `null` = não é telefone utilizável. Quem chama trata como "sem telefone" — a
@@ -141,7 +165,7 @@ export function normalizePhoneBR(raw: unknown): string | null {
     } else if (digits.startsWith("1")) {
       e164 = digits.length === 11 ? `+${digits}` : null;
     } else {
-      e164 = /^\d{8,15}$/.test(digits) ? `+${digits}` : null;
+      e164 = internacionalPlausivel(digits) ? `+${digits}` : null;
     }
   } else if (digits.length === 12 || digits.length === 13) {
     e164 = digits.startsWith("55") && nacionalBRValido(digits.slice(2)) ? `+${digits}` : null;

@@ -569,13 +569,13 @@ export function descreveEvento(
       // aceitar o envio, e a equipe recebeu uma tarefa.
       return {
         titulo: "O WhatsApp não entregou a mensagem — a equipe recebeu uma tarefa",
-        detalhe: texto(p.codigo) ? `código ${texto(p.codigo)}` : null,
+        detalhe: null,
         ...motor,
       };
     case "cancelled_numero_sem_whatsapp":
       return {
         titulo: "Encerrado porque o número não tem WhatsApp",
-        detalhe: texto(p.codigo) ? `código ${texto(p.codigo)}` : null,
+        detalhe: null,
         ...motor,
       };
     case "reactivity_handoff_cancel":
