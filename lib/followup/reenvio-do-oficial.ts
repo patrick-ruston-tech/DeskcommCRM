@@ -87,7 +87,7 @@ export function decidirReenvio(
       ...(valores ? { template_values: valores } : {}),
       tentativa,
       usou_reserva: anterior?.usou_reserva ?? false,
-      esperaMs: ESPERAS_DAS_TENTATIVAS_MS[tentativa - 1] ?? ESPERAS_DAS_TENTATIVAS_MS[ESPERAS_DAS_TENTATIVAS_MS.length - 1],
+      esperaMs: ESPERAS_DAS_TENTATIVAS_MS[tentativa - 1] ?? ESPERAS_DAS_TENTATIVAS_MS[2],
     };
   }
   if (c === CODIGO_DO_LIMITE_DE_MARKETING) {
