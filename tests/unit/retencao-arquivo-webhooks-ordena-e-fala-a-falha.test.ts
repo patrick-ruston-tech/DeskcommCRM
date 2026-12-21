@@ -94,7 +94,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       // diferença é que a cadeia que passou por `delete` devolve a resposta de
       // apagar, e a que não passou devolve as linhas do arquivo.
       const respostaDelete = () => (arquivo ? respostaDeleteArquivo : respostaDeleteCaptacao);
-      // A fatia da exceção (ligações do 3C, filtrada por `eq`) vem vazia: as
+      // A fatia da exceção (eventos do 3C, filtrada por `like`/`eq`) vem vazia: as
       // linhas deste arquivo são todas da fatia geral.
       let daExcecao = false;
       const respostaBusca = () => ({ data: daExcecao ? [] : linhasDoArquivo, error: null });
@@ -119,6 +119,10 @@ vi.mock("@/lib/supabase/admin", () => ({
         is: () => cadeia,
         or: () => cadeia,
         eq: () => {
+          daExcecao = true;
+          return cadeia;
+        },
+        like: () => {
           daExcecao = true;
           return cadeia;
         },
