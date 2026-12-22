@@ -14542,6 +14542,99 @@ export type Database = {
           },
         ];
       };
+      telefonia_api4com: {
+        Row: {
+          api_base: string;
+          created_at: string;
+          is_active: boolean;
+          organization_id: string;
+          token_encrypted: string;
+          token_iv: string;
+          token_last4: string;
+          token_tag: string;
+          updated_at: string;
+          updated_by: string | null;
+          webhook_token_hash: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          api_base?: string;
+          created_at?: string;
+          is_active?: boolean;
+          organization_id: string;
+          token_encrypted: string;
+          token_iv: string;
+          token_last4: string;
+          token_tag: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          webhook_token_hash?: string | null;
+        };
+        Update: {
+          api_base?: string;
+          created_at?: string;
+          is_active?: boolean;
+          organization_id?: string;
+          token_encrypted?: string;
+          token_iv?: string;
+          token_last4?: string;
+          token_tag?: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          webhook_token_hash?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "telefonia_api4com_organization_id_fkey";
+            columns: ["organization_id"];
+            isOneToOne: true;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      telefonia_ramais: {
+        Row: {
+          created_at: string;
+          id: string;
+          organization_id: string;
+          provider: string;
+          ramal: string;
+          updated_at: string;
+          updated_by: string | null;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          organization_id: string;
+          provider?: string;
+          ramal: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          organization_id?: string;
+          provider?: string;
+          ramal?: string;
+          updated_at?: string;
+          updated_by?: string | null;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "telefonia_ramais_organization_id_fkey";
+            columns: ["organization_id"];
+            isOneToOne: false;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       tenant_integrations: {
         Row: {
           created_at: string;

@@ -17139,6 +17139,29 @@ export const DICIONARIO: Traducoes = {
     es: "Este punto usa el modelo definido en la versión publicada del agente. La selección del panel no aplica.",
   },
 
+  // ─── botão Ligar e Configurações › Telefonia (API4COM, fork 8004) ───
+  "Telefonia (API4COM)": { es: "Telefonía (API4COM)" },
+  "Conta API4COM e ramal de cada vendedor para o botão Ligar.": { es: "Cuenta API4COM y extensión de cada vendedor para el botón Llamar." },
+  "Com a conta API4COM da empresa e o ramal de cada vendedor, o botão Ligar aparece no negócio e na conversa, e cada ligação fica registrada no negócio com status, duração e gravação.": { es: "Con la cuenta API4COM de la empresa y la extensión de cada vendedor, el botón Llamar aparece en el negocio y en la conversación, y cada llamada queda registrada en el negocio con estado, duración y grabación." },
+  "Conta API4COM da empresa": { es: "Cuenta API4COM de la empresa" },
+  "Token configurado, termina em": { es: "Token configurado, termina en" },
+  "Nenhuma conta configurada: o botão Ligar não aparece para ninguém.": { es: "Ninguna cuenta configurada: el botón Llamar no aparece para nadie." },
+  "Trocar o token (opcional)": { es: "Cambiar el token (opcional)" },
+  "Token da API4COM": { es: "Token de API4COM" },
+  "Deixe em branco para manter o atual": { es: "Déjalo en blanco para mantener el actual" },
+  "Ligações ativas nesta organização": { es: "Llamadas activas en esta organización" },
+  "Gerar novo endereço de webhook": { es: "Generar nueva dirección de webhook" },
+  "Endereço do webhook (aparece só agora). Só aponte o webhook da conta para cá se ela for só desta empresa: sem webhook, o resultado vem do histórico da API4COM.": { es: "Dirección del webhook (aparece solo ahora). Apunta el webhook de la cuenta aquí solo si la cuenta es exclusiva de esta empresa: sin webhook, el resultado viene del historial de API4COM." },
+  "Ramal de cada usuário": { es: "Extensión de cada usuario" },
+  "Quem tem ramal vê o botão Ligar. A API4COM toca primeiro o ramal (app, extensão ou webphone da 4com) e depois o cliente.": { es: "Quien tiene extensión ve el botón Llamar. API4COM llama primero a la extensión (app, extensión o webphone de 4com) y después al cliente." },
+  "Ramal": { es: "Extensión" },
+  "ramal": { es: "extensión" },
+  "Chamando seu ramal…": { es: "Llamando a tu extensión…" },
+  "Em conversa": { es: "En conversación" },
+  "Gravação": { es: "Grabación" },
+  "Não foi possível ligar.": { es: "No fue posible llamar." },
+  "Liga pela API4COM: toca primeiro o seu ramal e, quando você atende, liga para o cliente. A ligação fica registrada no negócio.": { es: "Llama por API4COM: suena primero tu extensión y, cuando contestas, llama al cliente. La llamada queda registrada en el negocio." },
+
   // ─── app/app/settings/voip-trunk (Trunk SIP, migration 0349) ───
   "Trunk SIP": { es: "Trunk SIP" },
   "Credenciais de registro do seu provedor SIP (Asterisk/AudioSocket). Depois de salvar, aplique o bloco abaixo em": {
