@@ -31,7 +31,7 @@
  * Puro e sem I/O, menos `renovarLinksDoNossoStorage`, que recebe o assinador.
  */
 import { nomeDoArquivoDoLink, slotKey } from "./build-components";
-import { caminhoDoNossoStorage } from "./cabecalho-de-midia";
+import { caminhoDoNossoStorage } from "./caminho-do-storage";
 import type { ParamSlot, TemplateContract } from "./template-contract";
 import {
   linkHttpsValido,
