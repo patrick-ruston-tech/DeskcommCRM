@@ -88,9 +88,14 @@ export function ConviteDoPushNoCelular() {
           <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span className="break-words">{t("Os avisos não foram ligados neste aparelho.")}</span>
         </div>
-        <Link href="/app/settings/notifications" className={CLASSE_DO_BOTAO}>
-          {t("Ver o motivo")}
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link href="/app/settings/notifications" className={CLASSE_DO_BOTAO}>
+            {t("Ver o motivo")}
+          </Link>
+          <button type="button" className="inline-flex min-h-11 items-center px-2 underline-offset-4 hover:underline" onClick={() => setInscricaoFalhou(false)}>
+            {t("Fechar")}
+          </button>
+        </div>
       </div>
     );
   }

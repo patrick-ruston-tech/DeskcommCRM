@@ -89,7 +89,21 @@ describe("faixa de convite para os avisos no celular", () => {
     });
     expect(screen.getByTestId("convite-push-falhou")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Ver o motivo" })).toHaveAttribute("href", "/app/settings/notifications");
+    fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByTestId("convite-push-falhou")).toBeNull();
     sync.resultado = { situacao: "ativo", motivo: "" };
+  });
+
+  it("permissão negada no pedido não tenta inscrever", async () => {
+    aparelho({ ua: IPHONE_SAFARI, standalone: true, push: true });
+    const { syncPushSubscription } = await import("@/lib/notifications/push_client");
+    vi.mocked(syncPushSubscription).mockClear();
+    estado.request.mockResolvedValueOnce("denied" as never);
+    render(<ConviteDoPushNoCelular />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ativar notificações" }));
+    });
+    expect(syncPushSubscription).not.toHaveBeenCalled();
   });
 
   it("permissão negada no app: diz onde liberar, sem botão de ativar", () => {
