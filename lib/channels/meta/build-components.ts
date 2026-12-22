@@ -21,12 +21,43 @@ import type {
 } from "./template-contract";
 import { describeAddress } from "./template-contract";
 
+/**
+ * O nome que o cliente vê no documento: o `download=` de um link assinado do
+ * nosso storage ou o último trecho do caminho quando ele tem extensão. Sem
+ * nenhum dos dois (link do Drive, por exemplo), `null` — e a plataforma mostra
+ * o arquivo como "documento", que é o que mostrava sempre.
+ */
+export function nomeDoArquivoDoLink(link: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return null;
+  }
+  const download = url.searchParams.get("download")?.trim() ?? "";
+  if (download !== "" && download !== "true") return download.slice(0, 240);
+  const ultimo = url.pathname.split("/").pop() ?? "";
+  let nome: string;
+  try {
+    nome = decodeURIComponent(ultimo).trim();
+  } catch {
+    nome = ultimo.trim();
+  }
+  return /^[^/\\]+\.[a-z0-9]{2,5}$/i.test(nome) ? nome.slice(0, 240) : null;
+}
+
 /** Um parâmetro do payload. `parameter_name` só existe em template NAMED. */
 export type MetaSendParameter =
   | { type: "text"; text: string; parameter_name?: string }
   | { type: "image"; image: { link: string } }
   | { type: "video"; video: { link: string } }
-  | { type: "document"; document: { link: string } }
+  /**
+   * `filename` é o nome que o cliente vê no documento. Sem ele a plataforma
+   * mostra um arquivo genérico ("documento", sem nome nem extensão) — medido com
+   * um PDF por link do Drive em 21/12/2026. Sai quando o link tem um nome
+   * (`download=` do nosso storage ou caminho com extensão).
+   */
+  | { type: "document"; document: { link: string; filename?: string } }
   | { type: "coupon_code"; coupon_code: string };
 
 export type MetaSendComponent =
@@ -77,8 +108,10 @@ function parameterFor(slot: ParamSlot, value: string, named: boolean): MetaSendP
       return { type: "image", image: { link: value } };
     case "video":
       return { type: "video", video: { link: value } };
-    case "document":
-      return { type: "document", document: { link: value } };
+    case "document": {
+      const filename = nomeDoArquivoDoLink(value);
+      return { type: "document", document: { link: value, ...(filename ? { filename } : {}) } };
+    }
     case "coupon_code":
       return { type: "coupon_code", coupon_code: value };
     default:

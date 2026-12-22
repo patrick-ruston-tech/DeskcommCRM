@@ -22,7 +22,7 @@ import {
   tamanhoDaMidiaDoPassoAceito,
   tipoDaMidiaDoPasso,
 } from "@/lib/followup/midia-do-passo";
-import type { VariavelDoModelo } from "@/lib/followup/modelos-aprovados";
+import type { ModeloAprovadoDoFluxo, VariavelDoModelo } from "@/lib/followup/modelos-aprovados";
 import { MODOS_DA_ACAO, opcoes, type ModoDaAcao } from "@/lib/followup/vocabulario";
 import { camposDoFunil, camposPorEscopo } from "@/lib/leads/campos-do-funil";
 import { Plus, Trash } from "@/lib/ui/icons";
@@ -164,6 +164,13 @@ const FONTE_LIVRE = "__livre__";
  * As três origens de sempre continuam válidas — o que está gravado não muda.
  */
 const FONTE_VARIAVEL = "__variavel__";
+/**
+ * Um valor FIXO, igual para todo contato: o fluxo do empreendimento X escreve
+ * "X" em `{{1}}` em vez de depender de um campo que a entrada de LP não
+ * preenche. O mesmo `kind` leva o link da mídia do cabeçalho
+ * (`LinkDaMidiaDoCabecalho`, abaixo).
+ */
+const FONTE_FIXA = "__fixo__";
 
 /**
  * As variáveis FECHADAS que o fluxo sabe preencher (`nome`, `primeiro_nome`).
@@ -217,6 +224,8 @@ function MapaDeVariaveis({
               ? FONTE_PRIMEIRO_NOME
               : fonte?.kind === "variavel"
                 ? FONTE_VARIAVEL
+                : fonte?.kind === "fixed"
+                  ? FONTE_FIXA
                 : fonte?.kind === "lead_custom"
                   ? camposUnicos.some((c) => c.key === fonte.key)
                     ? fonte.key
@@ -242,6 +251,8 @@ function MapaDeVariaveis({
                 else if (escolha === FONTE_LIVRE) definir(v.chave, { kind: "lead_custom", key: "campo" });
                 else if (escolha === FONTE_VARIAVEL)
                   definir(v.chave, { kind: "variavel", chave: VARIAVEIS_DO_SISTEMA[0] ?? "nome" });
+                // Valor vazio até a pessoa digitar: o `commit` não grava fixo em branco.
+                else if (escolha === FONTE_FIXA) definir(v.chave, { kind: "fixed", value: "" });
                 else definir(v.chave, { kind: "lead_custom", key: escolha });
               }}
             >
@@ -260,8 +271,18 @@ function MapaDeVariaveis({
                 {/* #3687 — a MESMA variável das outras telas, resolvida pelo
                     mesmo resolvedor. As origens acima continuam iguais. */}
                 <SelectItem value={FONTE_VARIAVEL}>{t("Variável do sistema")}</SelectItem>
+                <SelectItem value={FONTE_FIXA}>{t("Valor fixo (igual para todos)")}</SelectItem>
               </SelectContent>
             </Select>
+            {fonte?.kind === "fixed" && (
+              <Input
+                aria-label={t("Valor fixo (igual para todos)")}
+                placeholder={t("Texto que sai sempre neste lugar")}
+                maxLength={200}
+                value={fonte.value}
+                onChange={(e) => definir(v.chave, { kind: "fixed", value: e.target.value })}
+              />
+            )}
             {fonte?.kind === "variavel" && (
               <Select
                 value={fonte.chave}
@@ -298,6 +319,53 @@ function MapaDeVariaveis({
   );
 }
 
+/**
+ * O LINK FIXO da mídia do cabeçalho, só para este passo. Sem ele, o envio usa a
+ * mídia salva no modelo (Conexões → Modelos) e, na falta dela, a de exemplo da
+ * aprovação (`lib/channels/meta/midia-salva-do-cabecalho.ts`). Existe para o
+ * modelo partilhado entre produtos: a confirmação de cadastro leva o book de
+ * CADA empreendimento, escolhido pelo fluxo.
+ */
+function LinkDaMidiaDoCabecalho({
+  id,
+  midia,
+  valor,
+  onChange,
+}: {
+  id: string;
+  midia: NonNullable<ModeloAprovadoDoFluxo["midiaDoCabecalho"]>;
+  valor: VariaveisDoModelo;
+  onChange: (next: VariaveisDoModelo) => void;
+}) {
+  const t = useT();
+  const fonte = valor[midia.chave];
+  const atual = fonte?.kind === "fixed" ? fonte.value : "";
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs">
+        {t("Link da mídia do cabeçalho (https), só para este passo")}
+      </Label>
+      <Input
+        id={id}
+        type="url"
+        inputMode="url"
+        placeholder="https://"
+        value={atual}
+        onChange={(e) => {
+          const texto = e.target.value;
+          const next: VariaveisDoModelo = { ...valor };
+          if (texto.trim() === "") delete next[midia.chave];
+          else next[midia.chave] = { kind: "fixed", value: texto };
+          onChange(next);
+        }}
+      />
+      <p className="text-xs text-text-muted">
+        {t("Sem link aqui, sai a mídia salva no modelo (Conexões → Modelos) ou, na falta dela, a mídia de exemplo aprovada.")}
+      </p>
+    </div>
+  );
+}
+
 export function ActionForm({
   config,
   onChange,
@@ -329,6 +397,14 @@ export function ActionForm({
   );
   const aprovados = useModelosAprovadosDoFluxo();
   const variaveisDe = (id: string) => aprovados.data?.find((m) => m.id === id)?.variaveis ?? [];
+  const midiaDe = (id: string) => aprovados.data?.find((m) => m.id === id)?.midiaDoCabecalho;
+  // As chaves que o mapa de um modelo pode ter: as variáveis de texto e, se o
+  // cabeçalho é mídia, o link fixo dele.
+  const chavesDe = (id: string) => [...variaveisDe(id).map((v) => v.chave), ...(midiaDe(id) ? [midiaDe(id)!.chave] : [])];
+  // Fixo em branco (a caixa recém-escolhida, ainda sem texto) não vai para o
+  // grafo: o schema o recusaria e a tela pararia de gravar o resto.
+  const semFixoVazio = (mapa: VariaveisDoModelo): VariaveisDoModelo =>
+    Object.fromEntries(Object.entries(mapa).filter(([, f]) => !(f.kind === "fixed" && f.value.trim() === "")));
   // #2734 — mídia OPCIONAL do passo: com uma imagem, um vídeo, um áudio ou um
   // documento (#2972), o texto acima vira a LEGENDA.
   //
@@ -390,16 +466,18 @@ export function ActionForm({
     // Só as variáveis do modelo escolhido: trocar de modelo não carrega o mapa do
     // anterior. Sem a lista carregada não se poda nada — podar às cegas apagaria
     // o mapa salvo.
-    const chaves = variaveisDe(next.templateId).map((v) => v.chave);
-    const mapa =
+    const chaves = chavesDe(next.templateId);
+    const mapa = semFixoVazio(
       aprovados.data === undefined
         ? next.templateValues
-        : Object.fromEntries(Object.entries(next.templateValues).filter(([chave]) => chaves.includes(chave)));
-    const chavesDaReserva = variaveisDe(next.reservaId).map((v) => v.chave);
-    const mapaDaReserva =
+        : Object.fromEntries(Object.entries(next.templateValues).filter(([chave]) => chaves.includes(chave))),
+    );
+    const chavesDaReserva = chavesDe(next.reservaId);
+    const mapaDaReserva = semFixoVazio(
       aprovados.data === undefined
         ? next.reservaValues
-        : Object.fromEntries(Object.entries(next.reservaValues).filter(([chave]) => chavesDaReserva.includes(chave)));
+        : Object.fromEntries(Object.entries(next.reservaValues).filter(([chave]) => chavesDaReserva.includes(chave))),
+    );
     // Caixa vazia (a que o botão "Redação" acabou de abrir) não vira variação:
     // mandá-la crua reprovaria o schema inteiro e a tela não gravaria o texto.
     const redacoesExtras = next.variacoes.map((redacao) => redacao.trim()).filter((redacao) => redacao.length > 0);
@@ -515,6 +593,8 @@ export function ActionForm({
   };
   const variaveisDoEscolhido = variaveisDe(templateId);
   const variaveisDaReserva = variaveisDe(reservaId);
+  const midiaDoEscolhido = midiaDe(templateId);
+  const midiaDaReserva = midiaDe(reservaId);
   // O anexo que a tela mostra: o caminho subido vence a URL, como no envio.
   const anexoAtual = mediaStoragePath !== "" ? mediaStoragePath : mediaUrl;
   const avaliacaoDoAnexo = anexoAtual === "" ? null : tipoDaMidiaDoPasso(anexoAtual);
@@ -764,6 +844,17 @@ export function ActionForm({
               }}
             />
           )}
+          {midiaDoEscolhido && (
+            <LinkDaMidiaDoCabecalho
+              id="action-template-midia"
+              midia={midiaDoEscolhido}
+              valor={templateValues}
+              onChange={(next) => {
+                setTemplateValues(next);
+                commit({ mode, ...fields, templateValues: next });
+              }}
+            />
+          )}
           <p className="text-xs text-text-muted">
             {t("Depois de 24 horas sem resposta do cliente, só um modelo aprovado no WhatsApp chega até ele.")}
           </p>
@@ -786,6 +877,17 @@ export function ActionForm({
             {reservaId !== "" && variaveisDaReserva.length > 0 && (
               <MapaDeVariaveis
                 variaveis={variaveisDaReserva}
+                valor={reservaValues}
+                onChange={(next) => {
+                  setReservaValues(next);
+                  commit({ mode, ...fields, reservaValues: next });
+                }}
+              />
+            )}
+            {reservaId !== "" && midiaDaReserva && (
+              <LinkDaMidiaDoCabecalho
+                id="action-template-reserva-midia"
+                midia={midiaDaReserva}
                 valor={reservaValues}
                 onChange={(next) => {
                   setReservaValues(next);

@@ -269,3 +269,90 @@ describe("sendTemplate", () => {
     expect(corpo.template).not.toHaveProperty("components");
   });
 });
+
+/**
+ * A MÍDIA REAL do cabeçalho (21/12/2026): link do nosso storage é assinado de
+ * novo na hora de mandar, e o documento leva `filename` quando o link o traz —
+ * sem ele o celular mostrava um arquivo genérico, sem nome.
+ */
+describe("sendTemplate — cabeçalho de documento", () => {
+  const DOC_CURRENT = {
+    name: "confirmacao",
+    language: "pt_BR",
+    contractHash: "h",
+    status: "APPROVED",
+    parameter_format: "POSITIONAL",
+    components: [
+      { type: "HEADER", format: "DOCUMENT" },
+      { type: "BODY", text: "Oi, {{1}}! Segue o material." },
+    ],
+  } as never;
+
+  it("⭐ link do nosso storage sai assinado de novo, com o nome do arquivo", async () => {
+    const spy = stubFetch({ messages: [{ id: "wamid.D" }] });
+    const assinar = vi.fn(async (caminho: string, download?: string) => `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=novo&download=${encodeURIComponent(download ?? "")}`);
+    await sendTemplate({
+      ...BASE,
+      organizationId: "org",
+      assinar,
+      binding: {
+        name: "confirmacao",
+        language: "pt_BR",
+        contractHash: "h",
+        values: {
+          "header:1": "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=velho&download=Book%20Tabatinga.pdf",
+          "1": "Camila",
+        },
+      },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).toHaveBeenCalledWith("org/templates/ab12.pdf", "Book Tabatinga.pdf");
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: unknown[] } };
+    expect(corpo.template.components[0]).toEqual({
+      type: "header",
+      parameters: [{
+        type: "document",
+        document: {
+          link: "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=novo&download=Book%20Tabatinga.pdf",
+          filename: "Book Tabatinga.pdf",
+        },
+      }],
+    });
+  });
+
+  it("link de fora passa intocado; sem nome no link, sem filename (como sempre foi)", async () => {
+    const spy = stubFetch({ messages: [{ id: "wamid.E" }] });
+    const assinar = vi.fn(async () => "https://nunca");
+    await sendTemplate({
+      ...BASE,
+      assinar,
+      binding: { name: "confirmacao", language: "pt_BR", contractHash: "h", values: { "header:1": "https://drive.google.com/uc?export=download&id=abc", "1": "Paulo" } },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).not.toHaveBeenCalled();
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: unknown[] } };
+    expect(corpo.template.components[0]).toEqual({
+      type: "header",
+      parameters: [{ type: "document", document: { link: "https://drive.google.com/uc?export=download&id=abc" } }],
+    });
+  });
+
+  it.each([
+    ["de OUTRA organização", "outra-org"],
+    ["sem organização conhecida", undefined],
+  ])("⭐ link do nosso storage %s NÃO é assinado de novo (a service role não vira chave de arquivo alheio)", async (_rotulo, organizationId) => {
+    const spy = stubFetch({ messages: [{ id: "wamid.F" }] });
+    const assinar = vi.fn(async () => "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=novo");
+    const velho = "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=velho";
+    await sendTemplate({
+      ...BASE,
+      ...(organizationId ? { organizationId } : {}),
+      assinar,
+      binding: { name: "confirmacao", language: "pt_BR", contractHash: "h", values: { "header:1": velho, "1": "Ana" } },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).not.toHaveBeenCalled();
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: Array<{ parameters: Array<{ document: { link: string } }> }> } };
+    expect(corpo.template.components[0]!.parameters[0]!.document.link).toBe(velho);
+  });
+});
