@@ -37,6 +37,8 @@ vi.mock("@/lib/auth/require-role", () => ({ requireRole: vi.fn() }));
 vi.mock("@/lib/impersonate/support", () => ({ requireSupportWrite: vi.fn(async () => null) }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => {}) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn(() => ({})) }));
+vi.mock("@/lib/atendimento/ia-com-dono-ausente", () => ({ pausarIaComDonoDoDono: vi.fn(async () => 0) }));
 
 const ORG = "22222222-2222-4222-8222-222222222222";
 const ANA = "11111111-1111-4111-8111-111111111111";
@@ -164,6 +166,41 @@ describe("POST /api/v1/attendants/presence — o emissor do sinal", () => {
     expect(Date.now() - carimbo.getTime()).toBeLessThan(5_000);
   });
 
+  it("batida ATIVA (aba visível + interação) carimba `last_activity_at` e pausa a regra da IA com o dono (8011)", async () => {
+    sessao("agent");
+    const { escritas } = await comSupabase();
+    const { pausarIaComDonoDoDono } = await import("@/lib/atendimento/ia-com-dono-ausente");
+
+    const res = await chamar({ ativo: true });
+    expect(res.status).toBe(200);
+    expect(Object.keys(escritas[0]!.payload).sort()).toEqual([
+      "last_activity_at",
+      "last_heartbeat_at",
+      "organization_id",
+      "user_id",
+    ]);
+    expect(vi.mocked(pausarIaComDonoDoDono)).toHaveBeenCalledWith(expect.anything(), ORG, ANA);
+  });
+
+  it("a atividade é carimbada no instante da última interação (ocioso_ha_segundos, até 5 min)", async () => {
+    sessao("agent");
+    const { escritas } = await comSupabase();
+    await chamar({ ativo: true, ocioso_ha_segundos: 120 });
+    const ativ = new Date(String(escritas[0]!.payload.last_activity_at)).getTime();
+    const bat = new Date(String(escritas[0]!.payload.last_heartbeat_at)).getTime();
+    expect(bat - ativ).toBe(120_000);
+  });
+
+  it("batida passiva (aba esquecida) NÃO carimba atividade nem pausa a regra", async () => {
+    sessao("agent");
+    const { escritas } = await comSupabase();
+    const { pausarIaComDonoDoDono } = await import("@/lib/atendimento/ia-com-dono-ausente");
+
+    await chamar({ ativo: false });
+    expect(escritas[0]!.payload).not.toHaveProperty("last_activity_at");
+    expect(vi.mocked(pausarIaComDonoDoDono)).not.toHaveBeenCalled();
+  });
+
   it("quem carimba é a SESSÃO: `user_id` no corpo do pedido não é usado", async () => {
     // A escalada que esta rota não tem: um corpo com o id de outra pessoa (e um
     // `is_available` de brinde) não pode virar escrita na linha dela.
@@ -184,6 +221,7 @@ describe("POST /api/v1/attendants/presence — o emissor do sinal", () => {
 
     const body = (await (await chamar()).json()) as { data: Record<string, unknown> };
     expect(Object.keys(body.data).sort()).toEqual([
+      "last_activity_at",
       "last_heartbeat_at",
       "presence_expires_at",
       "present",

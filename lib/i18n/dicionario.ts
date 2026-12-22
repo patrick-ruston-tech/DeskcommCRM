@@ -2874,6 +2874,8 @@ export const DICIONARIO: Traducoes = {
   "Cliente pediu para não receber mensagens": { es: "El cliente pidió no recibir mensajes" },
   "Pausar o automático": { es: "Pausar el automático" },
   "IA com o dono": { es: "IA con el dueño" },
+  "IA com o dono · pausada (dono online)": { es: "IA con el dueño · en pausa (dueño en línea)" },
+  "IA com o dono · automática (dono ausente)": { es: "IA con el dueño · automática (dueño ausente)" },
   "Desliga a IA nesta conversa. Ela volta a ficar calada e continua sua.": {
     es: "Apaga la IA en esta conversa. Vuelve a quedar en silencio y sigue siendo tuya.",
   },

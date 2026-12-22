@@ -29,7 +29,7 @@
 
 import { useEffect } from "react";
 
-import { deveEmitirSinal, INTERVALO_DO_SINAL_SEGUNDOS } from "@/lib/atendimento/presenca";
+import { deveEmitirSinal, estaAtivoNaTela, INTERVALO_DO_SINAL_SEGUNDOS } from "@/lib/atendimento/presenca";
 
 /** A rota do emissor. Uma só, e ela escreve uma coluna. */
 export const URL_DO_SINAL_DE_PRESENCA = "/api/v1/attendants/presence";
@@ -46,18 +46,35 @@ export function useSinalDePresenca(ativo: boolean): void {
 
     let ultimoEnvioEm: Date | null = null;
     let parado = false;
+    // Atividade REAL (8011): a última interação da pessoa com a tela, e se a
+    // última batida enviada já disse "ativa". Abrir a tela conta como interação.
+    let ultimaInteracaoEm: Date | null = new Date();
+    let ultimaBatidaFoiAtiva = false;
 
-    const bater = () => {
+    const bater = (forcar = false) => {
       const agora = new Date();
-      if (parado || !deveEmitirSinal({ ultimoEnvioEm, now: agora })) return;
+      if (parado) return;
+      if (!forcar && !deveEmitirSinal({ ultimoEnvioEm, now: agora })) return;
+      const ativa = estaAtivoNaTela({
+        visivel: document.visibilityState === "visible",
+        ultimaInteracaoEm,
+        now: agora,
+      });
       // Marca ANTES de enviar: o espaçamento é o teto de custo, e uma resposta
       // lenta não pode virar duas escritas no mesmo minuto.
       ultimoEnvioEm = agora;
+      ultimaBatidaFoiAtiva = ativa;
       void fetch(URL_DO_SINAL_DE_PRESENCA, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        // O servidor carimba a atividade no instante da última interação, não no
+        // da batida (8011): a ausência conta a partir de quando a pessoa parou.
+        body: JSON.stringify({
+          ativo: ativa,
+          ocioso_ha_segundos:
+            ativa && ultimaInteracaoEm ? Math.floor((agora.getTime() - ultimaInteracaoEm.getTime()) / 1000) : 0,
+        }),
       }).catch(() => {
         // Silencioso de propósito: perder uma batida não é erro para quem usa a
         // tela — o prazo do sinal tolera duas perdidas seguidas e o próximo
@@ -69,7 +86,17 @@ export function useSinalDePresenca(ativo: boolean): void {
     // Primeira batida no MOUNT, não no primeiro tique: abrir a tela marca
     // presença em menos de um segundo, e não no fim do intervalo.
     bater();
-    const tique = window.setInterval(bater, INTERVALO_DO_SINAL_SEGUNDOS * 1000);
+    const tique = window.setInterval(() => bater(), INTERVALO_DO_SINAL_SEGUNDOS * 1000);
+
+    // Interação: só guarda o instante (custo zero). Se a última batida disse
+    // "ociosa", bate NA HORA — quem volta para a tela volta a contar como
+    // presente sem esperar o intervalo (a IA com o dono se cala imediatamente).
+    const aoInteragir = () => {
+      ultimaInteracaoEm = new Date();
+      if (!ultimaBatidaFoiAtiva && document.visibilityState === "visible") bater(true);
+    };
+    const eventos = ["pointerdown", "keydown", "wheel", "touchstart", "mousemove"] as const;
+    for (const ev of eventos) window.addEventListener(ev, aoInteragir, { passive: true });
 
     // Voltar para a aba bate na hora. Navegador em segundo plano alinha timers a
     // 1/min (Chrome, depois de ~5 min) e alguns os suspendem: sem isto, quem
@@ -84,6 +111,7 @@ export function useSinalDePresenca(ativo: boolean): void {
     return () => {
       parado = true;
       window.clearInterval(tique);
+      for (const ev of eventos) window.removeEventListener(ev, aoInteragir);
       document.removeEventListener("visibilitychange", aoVoltar);
     };
   }, [ativo]);

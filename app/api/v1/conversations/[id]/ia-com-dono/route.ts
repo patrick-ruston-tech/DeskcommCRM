@@ -173,7 +173,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     }
   }
 
-  const metadata = metadataComModoIaComDono(conv.metadata, ligado);
+  // Desligar à mão é recusa explícita: a regra "IA com o dono quando o dono
+  // sai" (migration 8011) não religa esta conversa sozinha.
+  const metadata = metadataComModoIaComDono(conv.metadata, ligado, ligado ? {} : { agora: new Date(), donoUserId: conv.assigned_to_user_id });
 
   // O UPDATE é a lista COMPLETA do que o modo escreve. Nada de dono, fila,
   // contadores: se um dia alguém acrescentar um campo aqui, este é o lugar em
