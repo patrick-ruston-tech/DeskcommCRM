@@ -388,8 +388,12 @@ describe("5. valor fixo e a mídia real do cabeçalho", () => {
     expect(assinar).toHaveBeenCalledTimes(1);
   });
 
-  it("assinatura que falha deixa o link como está (a plataforma dirá o motivo)", async () => {
+  it("assinatura que falha (ou lança) deixa o link como está (a plataforma dirá o motivo)", async () => {
     const valores = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => null, "org");
     expect(valores).toEqual({ "header:1": SALVO });
+    const lancou = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => {
+      throw new Error("sem service role");
+    }, "org");
+    expect(lancou).toEqual({ "header:1": SALVO });
   });
 });

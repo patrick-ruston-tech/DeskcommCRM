@@ -64,7 +64,12 @@ import {
   type VariaveisDoModelo,
 } from '@/lib/channels/meta/variaveis-do-fluxo';
 import { renovarEspelhoDosModelos, type RenovarEspelhoDosModelos } from '@/lib/channels/meta/renovar-espelho';
-import { midiaDoCabecalhoParaEnvio } from '@/lib/channels/meta/midia-salva-do-cabecalho';
+import {
+  assinadorDoStorageDeModelos,
+  midiaDoCabecalhoParaEnvio,
+  renovarLinksDoNossoStorage,
+  type AssinadorDoNossoStorage,
+} from '@/lib/channels/meta/midia-salva-do-cabecalho';
 import { nomeDoContato } from '@/lib/contacts/rotulo-do-contato';
 import { camadaLigada, lerCamadasDaOrg } from '../guardrails/camadas-da-org';
 import { classifyPromise } from '../guardrails/promise/semantic';
@@ -247,6 +252,12 @@ export interface FollowupTurnDeps extends InboundTurnDeps {
    * cabeçalho venceu. Injetável para o teste; o padrão é `renovarEspelhoDosModelos`.
    */
   renovarEspelhoDosModelos?: RenovarEspelhoDosModelos;
+  /**
+   * Assina de novo o link de mídia do NOSSO storage nos valores do modelo
+   * (`midia-salva-do-cabecalho.ts`). Injetável para o teste; o padrão assina com
+   * a service role.
+   */
+  assinarMidiaDoNossoStorage?: AssinadorDoNossoStorage;
   completeFollowupTurn?: (
     pool: pg.Pool,
     input: { organizationId: string; enrollmentId: string; nodeId: string; jobId?: string; jobClaim?:JobClaim; result: FollowupFlowTurnResult },
@@ -1022,6 +1033,7 @@ async function runFlowDrivenTurn(
     const ambienteDoModelo: AmbienteDoModelo = {
       agora: clock(),
       renovar: deps.renovarEspelhoDosModelos ?? renovarEspelhoDosModelos,
+      assinar: deps.assinarMidiaDoNossoStorage ?? assinadorDoStorageDeModelos,
     };
     let passo = await resolveFlowSendBody(
       pool,
@@ -1703,7 +1715,7 @@ async function resolveFlowSendBody(
  * envio: lá ela viraria envio falho e re-tentativa por algo que tempo não conserta.
  */
 /** O relógio do turno e a renovação do espelho, para o modelo aprovado. */
-type AmbienteDoModelo = { agora: Date; renovar: RenovarEspelhoDosModelos };
+type AmbienteDoModelo = { agora: Date; renovar: RenovarEspelhoDosModelos; assinar?: AssinadorDoNossoStorage };
 
 async function resolveModeloAprovado(
   pool: pg.Pool,
@@ -1777,7 +1789,16 @@ async function resolveModeloAprovado(
         motivo: `O modelo "${alvo.name}" não pode sair: ${resolucao.problemas.join('; ')}.`,
       };
     }
-    values = resolucao.values;
+    // O link do nosso storage sai com assinatura nova JÁ AQUI, e não só no
+    // `sendTemplate` da Meta: a conexão de parceiro (Zernio) manda a mídia do
+    // cabeçalho por outro caminho, e o link salvo vence em 7 dias. Na Meta o
+    // `sendTemplate` assina de novo, o que só custa uma chamada a mais.
+    values = await renovarLinksDoNossoStorage(
+      contrato,
+      resolucao.values,
+      ambiente.assinar ?? assinadorDoStorageDeModelos,
+      tenantId,
+    );
   }
   return {
     tipo: 'modelo_aprovado',
@@ -2453,7 +2474,11 @@ async function runReenvioDoOficial(
         target.channelSessionId,
         r.template_id,
         { contactId: leadId, variaveis: r.template_values },
-        { agora: clock(), renovar: deps.renovarEspelhoDosModelos ?? renovarEspelhoDosModelos },
+        {
+          agora: clock(),
+          renovar: deps.renovarEspelhoDosModelos ?? renovarEspelhoDosModelos,
+          assinar: deps.assinarMidiaDoNossoStorage ?? assinadorDoStorageDeModelos,
+        },
       );
       if (passo === null) return null;
       if (passo.tipo === 'modelo_aprovado') {

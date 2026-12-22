@@ -99,11 +99,13 @@ export const assinadorDoStorageDeModelos: AssinadorDoNossoStorage = async (camin
  * Troca, nos valores de mídia, cada link do nosso storage por um recém-assinado.
  * Devolve uma CÓPIA; a entrada não muda. Link que não é nosso passa intocado.
  *
- * POSSE antes de assinar: o assinador é de service role e assinaria o objeto de
- * QUALQUER organização. Só o caminho sob `{organizationId}/` é renovado; o de
- * outra org (ou sem org conhecida) passa como veio — e, vencido, a plataforma
- * o recusa, como recusaria sem este passo. Um link fixo no passo nunca vira
- * chave para o arquivo de outra organização.
+ * POSSE antes de assinar: o assinador é de service role e assinaria QUALQUER
+ * objeto do bucket. Só é renovado o arquivo que esta organização subiu PARA
+ * ENVIO: `{org}/templates/` (aba Modelos) e `{org}/followups/` (mídia do passo
+ * do fluxo). Mídia de conversa (`{org}/{conversa}/…`), de outra org, ou envio
+ * sem org conhecida passa como veio — vencido, a plataforma o recusa, como
+ * recusaria sem este passo. Um link fixo nunca vira chave para reabrir mídia
+ * recebida de cliente nem arquivo de outra organização.
  * Se a assinatura falhar, o link original segue — a plataforma dirá o motivo,
  * em vez de o envio falhar aqui por um link que talvez ainda valha.
  */
@@ -121,12 +123,25 @@ export async function renovarLinksDoNossoStorage(
     const atual = saida[chave];
     if (!atual) continue;
     const caminho = caminhoDoNossoStorage(atual.trim());
-    if (caminho === null || !caminho.startsWith(`${organizationId}/`)) continue;
+    if (caminho === null || !caminhoRenovavel(caminho, organizationId)) continue;
     const download = downloadDoLink(atual);
-    const novo = await assinar(caminho, download ?? undefined);
+    let novo: string | null = null;
+    try {
+      novo = await assinar(caminho, download ?? undefined);
+    } catch {
+      novo = null;
+    }
     if (novo) saida[chave] = novo;
   }
   return saida;
+}
+
+/** As pastas do bucket que guardam arquivo subido para ENVIO, por organização. */
+const PASTAS_RENOVAVEIS = ["templates", "followups"] as const;
+
+/** O caminho é de arquivo de envio DESTA organização? */
+export function caminhoRenovavel(caminho: string, organizationId: string): boolean {
+  return PASTAS_RENOVAVEIS.some((pasta) => caminho.startsWith(`${organizationId}/${pasta}/`));
 }
 
 function ehSlotDeMidia(slot: ParamSlot): boolean {

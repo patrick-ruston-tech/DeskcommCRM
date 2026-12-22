@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { CampoComVariaveis } from "@/components/variaveis/CampoComVariaveis";
-import type { FonteDeVariavel, VariaveisDoModelo } from "@/lib/channels/meta/variaveis-do-fluxo";
+import { linkHttpsValido, type FonteDeVariavel, type VariaveisDoModelo } from "@/lib/channels/meta/variaveis-do-fluxo";
 import { actionConfigSchema, MAX_VARIACOES_DO_PASSO } from "@/lib/followup/graph-schema";
 import {
   tamanhoDaMidiaDoPassoAceito,
@@ -208,7 +208,11 @@ function MapaDeVariaveis({
     camposPorEscopo(camposDoFunil(p.settings), "negocio"),
   );
   const camposUnicos = [...new Map(campos.map((c) => [c.key, c])).values()];
-  const faltando = variaveis.filter((v) => !valor[v.chave]);
+  // Fixo em branco conta como sem origem: o `commit` não o grava (`semFixoVazio`).
+  const faltando = variaveis.filter((v) => {
+    const fonte = valor[v.chave];
+    return !fonte || (fonte.kind === "fixed" && fonte.value.trim() === "");
+  });
 
   const definir = (chave: string, fonte: FonteDeVariavel) => onChange({ ...valor, [chave]: fonte });
 
@@ -340,6 +344,8 @@ function LinkDaMidiaDoCabecalho({
   const t = useT();
   const fonte = valor[midia.chave];
   const atual = fonte?.kind === "fixed" ? fonte.value : "";
+  // Avisa AQUI: o schema aceita o texto e o passo só seria recusado no envio.
+  const linkInvalido = atual.trim() !== "" && linkHttpsValido(atual) === null;
   return (
     <div className="space-y-1">
       <Label htmlFor={id} className="text-xs">
@@ -350,6 +356,7 @@ function LinkDaMidiaDoCabecalho({
         type="url"
         inputMode="url"
         placeholder="https://"
+        aria-invalid={linkInvalido}
         value={atual}
         onChange={(e) => {
           const texto = e.target.value;
@@ -359,6 +366,11 @@ function LinkDaMidiaDoCabecalho({
           onChange(next);
         }}
       />
+      {linkInvalido && (
+        <p role="alert" className="text-xs text-error-fg">
+          {t("Use um link público que comece com https://")}
+        </p>
+      )}
       <p className="text-xs text-text-muted">
         {t("Sem link aqui, sai a mídia salva no modelo (Conexões → Modelos) ou, na falta dela, a mídia de exemplo aprovada.")}
       </p>

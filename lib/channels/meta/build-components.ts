@@ -23,7 +23,8 @@ import { describeAddress } from "./template-contract";
 
 /**
  * O nome que o cliente vê no documento: o `download=` de um link assinado do
- * nosso storage ou o último trecho do caminho quando ele tem extensão. Sem
+ * nosso storage ou o último trecho do caminho quando ele tem extensão (e não é
+ * o `{uuid}.ext` que o upload grava). Sem
  * nenhum dos dois (link do Drive, por exemplo), `null` — e a plataforma mostra
  * o arquivo como "documento", que é o que mostrava sempre.
  */
@@ -43,7 +44,11 @@ export function nomeDoArquivoDoLink(link: string): string | null {
   } catch {
     nome = ultimo.trim();
   }
-  return /^[^/\\]+\.[a-z0-9]{2,5}$/i.test(nome) ? nome.slice(0, 240) : null;
+  if (!/^[^/\\]+\.[a-z0-9]{2,5}$/i.test(nome)) return null;
+  // O upload grava `{uuid}.ext`: um UUID não é o nome que o cliente deve ver.
+  // Sem `download=`, fica sem `filename`, como sempre foi.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{2,5}$/i.test(nome)) return null;
+  return nome.slice(0, 240);
 }
 
 /** Um parâmetro do payload. `parameter_name` só existe em template NAMED. */

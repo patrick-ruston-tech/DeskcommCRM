@@ -453,6 +453,21 @@ describe("passo `template` com cabeçalho de mídia: o link real vence o de exem
     expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": vencido });
   });
 
+  it("⭐ o turno já sai com o link do NOSSO storage assinado de novo (a conexão de parceiro não passa pelo sendTemplate da Meta)", async () => {
+    const { d, send } = deps();
+    const doTenant = `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=velho`;
+    const assinarMidiaDoNossoStorage = vi.fn(async (caminho: string) => `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=novo`);
+    await criarHandler({ ...(d as object), assinarMidiaDoNossoStorage } as never)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: doTenant }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(assinarMidiaDoNossoStorage).toHaveBeenCalledWith(`${ORG}/templates/foto.jpg`, undefined);
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({
+      "header:1": `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=novo`,
+    });
+  });
+
   it("valor fixo no corpo sai igual para todo contato, sem depender do negócio", async () => {
     const { d, send } = deps();
     await criarHandler(d)(
