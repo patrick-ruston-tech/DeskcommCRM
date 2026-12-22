@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as PushClient from "@/lib/notifications/push_client";
 import { CHAVE_DO_CONVITE_CALADO } from "@/lib/pwa/convite-do-push";
 import { ConviteDoPushNoCelular } from "./ConviteDoPushNoCelular";
 
@@ -16,6 +17,11 @@ const estado = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/i18n/useT", () => ({ useT: () => (texto: string) => texto }));
+const sync = vi.hoisted(() => ({ resultado: { situacao: "ativo", motivo: "" } as { situacao: string; motivo: string } }));
+vi.mock("@/lib/notifications/push_client", async (original) => ({
+  ...(await original<typeof PushClient>()),
+  syncPushSubscription: vi.fn(async () => sync.resultado),
+}));
 vi.mock("@/hooks/notifications/useNotificationPermission", () => ({
   useNotificationPermission: () => ({
     permission: estado.permission,
@@ -60,7 +66,7 @@ describe("faixa de convite para os avisos no celular", () => {
     estado.permission = "unsupported";
     render(<ConviteDoPushNoCelular />);
     const faixa = screen.getByTestId("convite-push-instalar-iphone");
-    expect(faixa).toHaveTextContent("Adicionar à Tela de Início");
+    expect(faixa).toHaveTextContent("Tela de Início");
     expect(screen.getByRole("link", { name: "Ver como" })).toHaveAttribute("href", "/app/settings/aplicativo");
   });
 
@@ -72,6 +78,18 @@ describe("faixa de convite para os avisos no celular", () => {
       fireEvent.click(screen.getByRole("button", { name: "Ativar notificações" }));
     });
     expect(estado.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("permitiu, mas a inscrição não pegou: a faixa diz e leva a Notificações", async () => {
+    aparelho({ ua: IPHONE_SAFARI, standalone: true, push: true });
+    sync.resultado = { situacao: "recusado", motivo: "" };
+    render(<ConviteDoPushNoCelular />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ativar notificações" }));
+    });
+    expect(screen.getByTestId("convite-push-falhou")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ver o motivo" })).toHaveAttribute("href", "/app/settings/notifications");
+    sync.resultado = { situacao: "ativo", motivo: "" };
   });
 
   it("permissão negada no app: diz onde liberar, sem botão de ativar", () => {

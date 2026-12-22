@@ -15,12 +15,13 @@
  *   - app instalado (Tela de Início) que ainda não pediu permissão → "ativar",
  *     com o botão: no iPhone a permissão só pode ser pedida num toque;
  *   - app instalado com a permissão negada → "bloqueado", dizendo onde liberar;
- *   - o resto (computador, Android no navegador, permissão já concedida,
- *     navegador sem push) → nada.
+ *   - o resto → nada: computador e Android (instalados ou não; lá o Chrome
+ *     recebe push sem instalar e a tela de Notificações resolve), permissão já
+ *     concedida, navegador sem push e iOS anterior ao 16.4 (sem push nenhum).
  *
  * "Agora não" cala a faixa por `DIAS_CALADO` dias, por aparelho.
  */
-import { estadoDoApp, type AmbienteDoAparelho } from "./estado-da-instalacao";
+import { ehAparelhoDaApple, estadoDoApp, type AmbienteDoAparelho } from "./estado-da-instalacao";
 
 export type ConviteDoPush = "instalar-iphone" | "abrir-no-safari" | "ativar" | "bloqueado";
 
@@ -39,8 +40,23 @@ export interface FatosDoConvite {
 export const DIAS_CALADO = 7;
 export const CHAVE_DO_CONVITE_CALADO = "convite-push.calado-ate";
 
+/** A versão do iOS no UA (`OS 18_7`), ou `null` quando ele não a diz (iPad que se diz Mac). */
+export function versaoDoIos(ua: string): [number, number] | null {
+  const m = /\bOS (\d+)_(\d+)/.exec(ua);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/** Push na web só existe no iOS 16.4 em diante; sem versão no UA, presume que sim. */
+function iosComPush(ua: string): boolean {
+  const v = versaoDoIos(ua);
+  if (!v) return true;
+  return v[0] > 16 || (v[0] === 16 && v[1] >= 4);
+}
+
 export function conviteDoPush(f: FatosDoConvite): ConviteDoPush | null {
   if (f.caladoAte !== null && f.caladoAte > f.agora) return null;
+  // Só iPhone e iPad: é onde o push depende de instalar o app.
+  if (!ehAparelhoDaApple(f.ambiente) || !iosComPush(f.ambiente.ua)) return null;
   // `swOk` e `temPedido` não mudam a resposta para iPhone nem para o app
   // instalado, que são os únicos casos em que a faixa fala.
   const estado = estadoDoApp({ ...f.ambiente, swOk: true, temPedido: false });

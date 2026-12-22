@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { useT } from "@/hooks/i18n/useT";
 import { useNotificationPermission } from "@/hooks/notifications/useNotificationPermission";
+import { pushNaoEntrega, syncPushSubscription, type ResultadoDaInscricao } from "@/lib/notifications/push_client";
 import {
   CHAVE_DO_CONVITE_CALADO,
   caladoAteDepoisDeAgora,
@@ -49,6 +50,14 @@ function lerAparelho(): FatosDoAparelho {
   };
 }
 
+/** Sem VAPID, recusa do servidor ou do navegador: a pessoa permitiu e mesmo assim não vai receber. */
+function inscricaoNaoPegou(r: ResultadoDaInscricao | undefined): boolean {
+  return pushNaoEntrega(r) || (r?.situacao === "ignorado" && r.motivo === "sem_vapid");
+}
+
+const CLASSE_DA_FAIXA =
+  "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-sky-300 bg-sky-100/95 px-4 py-1.5 text-sm text-sky-950 backdrop-blur dark:border-sky-800/60 dark:bg-sky-950/80 dark:text-sky-50";
+
 const CLASSE_DO_BOTAO =
   "inline-flex min-h-11 items-center rounded-md border border-current px-3 py-1 font-medium hover:bg-black/5 dark:hover:bg-white/10";
 
@@ -64,12 +73,27 @@ export function ConviteDoPushNoCelular() {
   const { permission, request } = useNotificationPermission();
   const [aparelho, setAparelho] = useState<FatosDoAparelho | null>(null);
   const [pedindo, setPedindo] = useState(false);
+  // Permitido, mas a inscrição não pegou: a faixa diz, em vez de sumir calada.
+  const [inscricaoFalhou, setInscricaoFalhou] = useState(false);
 
   useEffect(() => {
     setAparelho(lerAparelho());
   }, []);
 
   if (!aparelho) return null;
+  if (inscricaoFalhou) {
+    return (
+      <div role="status" data-testid="convite-push-falhou" className={CLASSE_DA_FAIXA}>
+        <div className="flex min-w-0 items-start gap-2">
+          <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="break-words">{t("Os avisos não foram ligados neste aparelho.")}</span>
+        </div>
+        <Link href="/app/settings/notifications" className={CLASSE_DO_BOTAO}>
+          {t("Ver o motivo")}
+        </Link>
+      </div>
+    );
+  }
   const convite = conviteDoPush({ ...aparelho, permissao: permission });
   if (!convite) return null;
 
@@ -86,7 +110,11 @@ export function ConviteDoPushNoCelular() {
   async function ativar() {
     setPedindo(true);
     try {
-      await request();
+      if ((await request()) !== "granted") return;
+      const resultado = await syncPushSubscription();
+      if (inscricaoNaoPegou(resultado)) setInscricaoFalhou(true);
+    } catch {
+      // falha do navegador ao pedir: o botão volta e a pessoa pode tentar de novo
     } finally {
       setPedindo(false);
     }
@@ -95,23 +123,23 @@ export function ConviteDoPushNoCelular() {
   const texto =
     convite === "instalar-iphone"
       ? t(
-          "Para receber os avisos no iPhone, adicione o app à Tela de Início: toque em Compartilhar, escolha Adicionar à Tela de Início e abra pelo ícone novo.",
+          "Receba os avisos no iPhone: adicione o app à Tela de Início.",
         )
       : convite === "abrir-no-safari"
         ? t(
-            "Para receber os avisos no iPhone, abra este endereço no Safari (menu ⋯, Abrir no Safari) e adicione o app à Tela de Início.",
+            "Receba os avisos no iPhone: abra este endereço no Safari e adicione o app à Tela de Início.",
           )
         : convite === "ativar"
-          ? t("Ative as notificações para receber avisos de leads e mensagens mesmo com o app fechado.")
+          ? t("Ative as notificações para receber os avisos com o app fechado.")
           : t(
-              "As notificações deste app estão bloqueadas. Libere em Ajustes, Notificações, no nome do app, e abra o app de novo.",
+              "Notificações bloqueadas: libere em Ajustes › Notificações, no nome do app.",
             );
 
   return (
     <div
       role="status"
       data-testid={`convite-push-${convite}`}
-      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-sky-300 bg-sky-100/95 px-4 py-2 text-sm text-sky-950 backdrop-blur dark:border-sky-800/60 dark:bg-sky-950/80 dark:text-sky-50"
+      className={CLASSE_DA_FAIXA}
     >
       <div className="flex min-w-0 items-start gap-2">
         <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />

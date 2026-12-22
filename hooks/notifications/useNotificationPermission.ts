@@ -78,8 +78,12 @@ export function useNotificationPermission(): {
   }, []);
 
   const request = useCallback(async () => {
-    await resumeAudio();
-    const next = await requestPermission();
+    // A permissão PRIMEIRO, ainda dentro do toque: o Safari do iPhone só aceita o
+    // pedido durante o gesto, e esperar o áudio acordar antes podia passar da
+    // janela. O áudio acorda em paralelo, no mesmo toque.
+    const pedido = requestPermission();
+    void resumeAudio();
+    const next = await pedido;
     if (next === "granted") {
       setAlertsEnabled(true);
       setEnabledState(true);
