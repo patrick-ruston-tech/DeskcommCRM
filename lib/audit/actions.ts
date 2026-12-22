@@ -558,6 +558,10 @@ export const AUDIT_ACTIONS = [
   "template.created",
   "template.updated",
   "template.deleted",
+  // A plataforma (Meta) RECUSOU criar/editar um modelo do canal oficial: o
+  // título, a mensagem, o code e o subcode reais ficam no metadata, para o
+  // diagnóstico depois — a tela mostra o mesmo, mas a tela some.
+  "template.rejected_by_platform",
   // A reordenação (#3244) é um ato próprio, e não `template.updated`: quem
   // audita "quem mudou este texto?" não pode receber junto "quem mudou esta
   // linha de lugar" — o conteúdo não foi tocado nenhuma vez (é o que a issue

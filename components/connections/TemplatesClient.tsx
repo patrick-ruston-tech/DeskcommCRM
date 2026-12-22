@@ -22,6 +22,11 @@ import { apiClient } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/types";
 import { PencilSimple, Trash } from "@/lib/ui/icons";
 
+/** A Meta recusa editar a definição enquanto ela está em análise ou em recurso. */
+function emAnalise(status: string): boolean {
+  return status === "PENDING" || status === "IN_APPEAL";
+}
+
 /** Só APPROVED pode ser disparado — o resto é informação, não opção. */
 function statusTone(status: string): "default" | "secondary" | "destructive" | "outline" {
   if (status === "APPROVED") return "default";
@@ -368,7 +373,16 @@ export function TemplatesClient() {
                   parceiro também está no espelho, e a rota oficial o recusa. */}
               {tpl.daConexao ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={() => abrirEdicao(tpl)}>
+                  {/* Em análise (PENDING) ou em recurso (IN_APPEAL) a Meta recusa
+                      a edição — o botão trava e diz por quê, em vez de deixar o
+                      operador tentar e receber um erro genérico. */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => abrirEdicao(tpl)}
+                    disabled={emAnalise(tpl.status)}
+                    data-testid="btn-editar-modelo"
+                  >
                     <PencilSimple size={14} className="mr-1.5" aria-hidden />
                     {t("Editar")}
                   </Button>
@@ -381,6 +395,11 @@ export function TemplatesClient() {
                     <Trash size={14} className="mr-1.5" aria-hidden />
                     {t("Apagar")}
                   </Button>
+                  {emAnalise(tpl.status) ? (
+                    <span className="text-xs text-muted-foreground" data-testid="aviso-em-analise">
+                      {t("A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.")}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </Card>
