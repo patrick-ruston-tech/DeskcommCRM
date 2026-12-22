@@ -36,16 +36,12 @@ import {
   type DadosParaVariaveis,
 } from "@/lib/channels/meta/variaveis-do-fluxo";
 
-/** Texto fixo, igual para todos os destinatários. */
-const fonteFixaSchema = z.strictObject({
-  kind: z.literal("fixed"),
-  value: z.string().trim().min(1, "Escreva o texto fixo").max(1000),
-});
-
-export const fonteDaCampanhaSchema = z.discriminatedUnion("kind", [
-  ...fonteDeVariavelSchema.options,
-  fonteFixaSchema,
-]);
+/**
+ * As origens da campanha são as do fluxo, a de texto fixo (`fixed`) incluída:
+ * ela mora em `variaveis-do-fluxo.ts` desde que o passo de modelo do fluxo
+ * também escreve um valor fixo (o nome do empreendimento, o link da mídia).
+ */
+export const fonteDaCampanhaSchema = fonteDeVariavelSchema;
 export type FonteDaCampanha = z.infer<typeof fonteDaCampanhaSchema>;
 
 /** `slotKey` → origem. Chave nunca é valor. */

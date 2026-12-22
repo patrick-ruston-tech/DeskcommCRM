@@ -124,6 +124,8 @@ interface Cenario {
     midia?: string;
     /** O link que o espelho passa a guardar DEPOIS da renovação (`renovarEspelhoDosModelos`). */
     midiaRenovada?: string;
+    /** `meta_templates.saved_values["header:1"]` — o link REAL salvo na aba Modelos. */
+    midiaSalva?: string;
     /** #4835 — texto do FOOTER, se houver */
     rodape?: string;
   };
@@ -161,7 +163,13 @@ function fakePool(c: Cenario) {
         componentes.push({ type: "BUTTONS", buttons: (c.modelo.botoes ?? []).map((text) => ({ type: "QUICK_REPLY", text })) });
       }
       return {
-        rows: [{ components: componentes, parameter_format: "POSITIONAL", status: c.modelo.status, category: c.modelo.categoria ?? null }],
+        rows: [{
+          components: componentes,
+          parameter_format: "POSITIONAL",
+          status: c.modelo.status,
+          category: c.modelo.categoria ?? null,
+          saved_values: c.modelo.midiaSalva ? { "header:1": c.modelo.midiaSalva } : {},
+        }],
       };
     }
     if (/select name, language from meta_templates/.test(sql)) {
@@ -399,6 +407,75 @@ describe("passo `template` com cabeçalho de IMAGEM", () => {
 
     expect(runBeforeSend).not.toHaveBeenCalled();
     expect(resultado(completeFollowupTurn).reason).toContain("mídia de exemplo");
+  });
+});
+
+/**
+ * A MÍDIA REAL (21/12/2026): a Meta recusa o link de exemplo do espelho na
+ * entrega (131053). O link salvo no modelo (aba Modelos) vence o exemplo; o
+ * link fixo do passo vence os dois. O exemplo fica como último recurso.
+ */
+describe("passo `template` com cabeçalho de mídia: o link real vence o de exemplo", () => {
+  const oeDaqui = (deslocamentoMs: number) => Math.floor((Date.now() + deslocamentoMs) / 1000).toString(16);
+  const EXEMPLO = `https://scontent.whatsapp.net/v/t61/foto.jpg?ccb=1-7&oh=abc&oe=${oeDaqui(10 * 86_400_000)}`;
+  const SALVO = "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/foto.jpg?token=t";
+
+  it("⭐ com link salvo no modelo, é ele que vai — o link da CDN de exemplo não sai", async () => {
+    const { d, send, completeFollowupTurn } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: SALVO }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": SALVO });
+  });
+
+  it("⭐ link fixo no passo vence o salvo e o exemplo", async () => {
+    const { d, send } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID, template_values: { "header:1": { kind: "fixed", value: "https://cdn.exemplo/book-altus.pdf" } } }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: SALVO }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": "https://cdn.exemplo/book-altus.pdf" });
+  });
+
+  it("link salvo vencido NÃO é motivo de recusa nem de renovação do espelho: o envio assina de novo", async () => {
+    const { d, send, renovarEspelhoDosModelos } = deps();
+    const vencido = SALVO.replace("token=t", `token=h.${btoa(JSON.stringify({ exp: 1 })).replace(/=+$/, "")}.s`);
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: vencido }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(renovarEspelhoDosModelos).not.toHaveBeenCalled();
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": vencido });
+  });
+
+  it("⭐ o turno já sai com o link do NOSSO storage assinado de novo (a conexão de parceiro não passa pelo sendTemplate da Meta)", async () => {
+    const { d, send } = deps();
+    const doTenant = `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=velho`;
+    const assinarMidiaDoNossoStorage = vi.fn(async (caminho: string) => `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=novo`);
+    await criarHandler({ ...(d as object), assinarMidiaDoNossoStorage } as never)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: doTenant }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(assinarMidiaDoNossoStorage).toHaveBeenCalledWith(`${ORG}/templates/foto.jpg`, undefined);
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({
+      "header:1": `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=novo`,
+    });
+  });
+
+  it("valor fixo no corpo sai igual para todo contato, sem depender do negócio", async () => {
+    const { d, send } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID, template_values: { "1": { kind: "fixed", value: "Reserva Costa Verde" } } }),
+      fakePool({ modelo: { status: "APPROVED", texto: "Recebemos seu cadastro sobre o {{1}}." }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "1": "Reserva Costa Verde" });
   });
 });
 

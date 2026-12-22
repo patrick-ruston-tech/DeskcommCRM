@@ -77,6 +77,17 @@ export const fonteDeVariavelSchema = z.discriminatedUnion("kind", [
       .max(60)
       .regex(/^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/i, "Use letras, números, underscore e ponto"),
   }),
+  /**
+   * Um VALOR FIXO, igual para todo contato do passo. Dois usos: o texto que o
+   * fluxo já sabe por construção (o fluxo do empreendimento X escreve "X" em
+   * `{{1}}`, em vez de depender de um campo que a entrada de LP não preenche) e
+   * o LINK https da mídia do cabeçalho (`"header:1"`), para um modelo partilhado
+   * entre produtos levar o arquivo de cada um — ver `midia-salva-do-cabecalho.ts`.
+   */
+  z.strictObject({
+    kind: z.literal("fixed"),
+    value: z.string().trim().min(1, "Escreva o texto fixo").max(2000),
+  }),
 ]);
 export type FonteDeVariavel = z.infer<typeof fonteDeVariavelSchema>;
 
@@ -203,9 +214,23 @@ function nomeParaSaudar(nome: string | null): string | null {
   return nome !== null && /\p{L}/u.test(nome) ? nome : null;
 }
 
+/** `https://` com host, ou `null`. A única forma de link que a plataforma busca. */
+export function linkHttpsValido(valor: unknown): string | null {
+  if (typeof valor !== "string") return null;
+  const bruto = valor.trim();
+  try {
+    const u = new URL(bruto);
+    return u.protocol === "https:" && u.hostname.length > 0 ? bruto : null;
+  } catch {
+    return null;
+  }
+}
+
 /** O valor bruto de uma origem para este contato — `null` quando ela está vazia. A campanha reusa. */
 export function valorDaFonte(fonte: FonteDeVariavel, dados: DadosParaVariaveis): string | null {
   switch (fonte.kind) {
+    case "fixed":
+      return fonte.value;
     case "contact_name":
       return nomeParaSaudar(dados.nomeDoContato);
     case "contact_first_name":
@@ -244,6 +269,8 @@ export function descreverFonte(fonte: FonteDeVariavel): string {
       return `campo "${fonte.key}" do negócio`;
     case "variavel":
       return `variável \`{{${fonte.chave}}}\``;
+    case "fixed":
+      return `valor fixo "${fonte.value}"`;
   }
 }
 
@@ -270,7 +297,17 @@ export function resolverVariaveisDoModelo(
   for (const slot of contrato.slots) {
     const rotulo = rotuloDaVariavel(slot);
     if (slotDeMidiaDoCabecalho(slot)) {
-      if (midiaDoCabecalho !== null && "link" in midiaDoCabecalho) {
+      // O link FIXO do passo vence a mídia do modelo (salva ou de exemplo): é o
+      // caminho para um modelo partilhado levar o arquivo de cada produto.
+      const fixo = variaveis?.[slotKey(slot.address, slot.key)];
+      const linkFixo = fixo?.kind === "fixed" ? linkHttpsValido(fixo.value) : null;
+      if (fixo?.kind === "fixed" && linkFixo === null) {
+        problemas.push(`${rotulo} tem um link fixo que não é https`);
+        continue;
+      }
+      if (linkFixo !== null) {
+        values[slotKey(slot.address, slot.key)] = linkFixo;
+      } else if (midiaDoCabecalho !== null && "link" in midiaDoCabecalho) {
         values[slotKey(slot.address, slot.key)] = midiaDoCabecalho.link;
       } else {
         problemas.push(midiaDoCabecalho?.motivo ?? "o cabeçalho é mídia e o modelo não tem mídia de exemplo");

@@ -128,6 +128,7 @@ export async function sendTemplateForSession(
 
   await input.beforeSend?.();
   const resultado = await sendTemplate({
+    organizationId: input.organizationId,
     phoneNumberId: creds.phoneNumberId,
     token: creds.token,
     graphVersion: creds.graphVersion,

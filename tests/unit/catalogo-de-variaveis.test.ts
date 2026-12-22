@@ -293,11 +293,16 @@ describe("toda variável que uma fonte conhece está no catálogo", () => {
       // resolvedor único. O exemplo é a chave fechada que ela acrescenta.
       variavel: "{{nome}}",
     };
+    // Origens que não leem dado de ninguém e, por isso, não têm token no
+    // catálogo: `fixed` é o texto (ou link) escrito no próprio passo, igual
+    // para todo contato. Entrar aqui é decisão explícita, não esquecimento.
+    const semTokenNoCatalogo = new Set(["fixed"]);
     expect(ORIGENS_DO_FLUXO.length).toBeGreaterThan(0);
     // Igualdade exata: origem nova no schema obriga revisar a tradução.
-    expect(Object.keys(tokenDaOrigem).sort()).toEqual([...new Set(ORIGENS_DO_FLUXO)].sort());
+    expect([...Object.keys(tokenDaOrigem), ...semTokenNoCatalogo].sort()).toEqual([...new Set(ORIGENS_DO_FLUXO)].sort());
 
     for (const origem of ORIGENS_DO_FLUXO) {
+      if (semTokenNoCatalogo.has(origem)) continue;
       const token = tokenDaOrigem[origem]!;
       const entrada = variavelDoCatalogo(token);
       expect(

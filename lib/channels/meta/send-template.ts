@@ -24,6 +24,11 @@ import {
 } from "./template-binding";
 import { deriveTemplateContract } from "./template-contract";
 import { graphBaseUrl } from "./graph-base";
+import {
+  assinadorDoStorageDeModelos,
+  renovarLinksDoNossoStorage,
+  type AssinadorDoNossoStorage,
+} from "./midia-salva-do-cabecalho";
 
 export interface SendTemplateInput {
   phoneNumberId: string;
@@ -51,6 +56,18 @@ export interface SendTemplateInput {
    * o envio nomeado falha com `meta_100: Parameter name is missing or empty`.
    */
   current: (CurrentTemplate & { components: unknown; parameter_format?: string | null }) | null;
+  /**
+   * Quem assina de novo um link de mídia do NOSSO storage antes de mandar — o
+   * link salvo no modelo (`saved_values`) ou fixo no passo pode ter a assinatura
+   * vencida; o caminho dentro dele não vence. Injetável para o teste; o padrão
+   * assina com a service role (`assinadorDoStorageDeModelos`).
+   */
+  assinar?: AssinadorDoNossoStorage;
+  /**
+   * A organização dona do envio. Só arquivo do storage DELA é assinado de novo;
+   * sem ela, nenhum link é renovado (ver `renovarLinksDoNossoStorage`).
+   */
+  organizationId?: string;
 }
 
 /**
@@ -100,9 +117,18 @@ export async function sendTemplate(input: SendTemplateInput): Promise<SendTempla
     };
   }
 
+  // Link do nosso bucket nos parâmetros de mídia: assinatura nova, na hora de
+  // mandar (`midia-salva-do-cabecalho.ts`). Link de fora passa intocado.
+  const valores = await renovarLinksDoNossoStorage(
+    contrato,
+    input.binding.values,
+    input.assinar ?? assinadorDoStorageDeModelos,
+    input.organizationId ?? null,
+  );
+
   let components: MetaSendComponent[];
   try {
-    components = buildComponents(contrato, input.binding.values);
+    components = buildComponents(contrato, valores);
   } catch (err) {
     // Chegar aqui com `missingSlots` vazio significa defeito NOSSO de derivação, não
     // erro do operador — por isso não vira `missing_values`.

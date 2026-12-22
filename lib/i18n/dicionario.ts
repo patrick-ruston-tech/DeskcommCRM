@@ -23557,6 +23557,12 @@ export const DICIONARIO: Traducoes = {
   "Campo do contato": { es: "Campo del contacto" },
   "Da ação": { es: "De la acción" },
   "Variável do sistema": { es: "Variable del sistema" },
+  "Valor fixo (igual para todos)": { es: "Valor fijo (igual para todos)" },
+  "Texto que sai sempre neste lugar": { es: "Texto que sale siempre en este lugar" },
+  "Link da mídia do cabeçalho (https), só para este passo": { es: "Enlace del archivo del encabezado (https), solo para este paso" },
+  "Sem link aqui, sai a mídia salva no modelo (Conexões → Modelos) ou, na falta dela, a mídia de exemplo aprovada.": {
+    es: "Sin enlace aquí, sale el archivo guardado en la plantilla (Conexiones → Plantillas) o, si no hay, el archivo de ejemplo aprobado.",
+  },
   "Número da volta": { es: "Número de la vuelta" },
   "Total de voltas": { es: "Total de vueltas" },
   // As descrições do catálogo (`lib/variaveis/catalogo.ts`) que o seletor mostra

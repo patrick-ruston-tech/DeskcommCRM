@@ -43,8 +43,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 
 import { appIdDaInstalacao } from "./app";
+import { BUCKET_DE_MIDIA, caminhoDoNossoStorage } from "./caminho-do-storage";
 
-const BUCKET = "whatsapp-media";
+const BUCKET = BUCKET_DE_MIDIA;
 const FORMATOS_DE_MIDIA = new Set(["IMAGE", "DOCUMENT", "VIDEO"]);
 
 /** Extensão do caminho → tipo que vai ao `file_type` do upload. */
@@ -75,33 +76,7 @@ export class ErroDoCabecalhoDeMidia extends Error {
   }
 }
 
-/**
- * O caminho no NOSSO bucket a partir do link, ou `null` se o link não é dele.
- *
- * Aceita os três formatos do endpoint de objeto do storage (`sign`, `public`,
- * `authenticated`). Segmento `..` ou vazio derruba: o caminho precisa ser
- * literalmente o que a rota de mídia gravou.
- */
-export function caminhoDoNossoStorage(link: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(link);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const m = /^\/storage\/v1\/object\/(?:sign|public|authenticated)\/([^/]+)\/(.+)$/.exec(url.pathname);
-  if (!m || m[1] !== BUCKET) return null;
-  let caminho: string;
-  try {
-    caminho = decodeURIComponent(m[2]!);
-  } catch {
-    return null;
-  }
-  const partes = caminho.split("/");
-  if (partes.some((p) => p === "" || p === "." || p === "..")) return null;
-  return caminho;
-}
+export { caminhoDoNossoStorage };
 
 /** O arquivo é desta organização e da pasta de modelos? */
 export function caminhoDaOrganizacao(caminho: string, organizationId: string): boolean {
