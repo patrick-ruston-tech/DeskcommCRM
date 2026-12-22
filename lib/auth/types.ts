@@ -143,6 +143,11 @@ export function somenteOProprio(modo: unknown): boolean {
 
 export interface UserOrgMembership {
   interface_settings?: InterfaceSettings;
+  /**
+   * Migration 8010: vínculo só agenda (`lib/auth/escopo.ts`). `null`/ausente =
+   * acesso de sempre. Presente, o vínculo só aparece nas requisições liberadas.
+   */
+  escopo?: import("@/lib/auth/escopo").EscopoDoVinculo | null;
   organization_id: string;
   organization_name: string;
   role: Role;
@@ -259,6 +264,8 @@ export interface AuthUser {
 
 export interface ActiveOrg {
   interface_settings?: InterfaceSettings;
+  /** Migration 8010: o `requireRole` marca quando aceitou o vínculo só agenda. */
+  vinculo_restrito?: true;
   /** Moeda da organização — o rótulo do valor do negócio sai dela. */
   currency?: string | null;
   /** País da organização (ISO-3166 alpha-2); nulo = Brasil. */

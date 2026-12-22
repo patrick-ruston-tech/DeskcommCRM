@@ -296,7 +296,17 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
     return { ok: false, response: fail("internal_error", error.message, 500, { requestId }) };
   }
 
-  const rank = effectiveRole ? (ROLE_RANK[effectiveRole as Role] ?? 0) : 0;
+  // Migration 8010 — o vínculo só agenda. O banco devolve papel NULO para ele
+  // (saiu de `fn_user_role_in_org`), e o vínculo só chega até aqui numa rota da
+  // lista de `lib/auth/escopo.ts` (fora dela, `loadAuthUser` o esconde e a org
+  // ativa nem existe). Nessa rota ele vale `agent`, e só: o que ele LÊ continua
+  // decidido pela RLS (`*_escopo_select`).
+  const vinculoRestrito =
+    !effectiveRole &&
+    !user.support &&
+    !!user.organizations.find((o) => o.organization_id === org.orgId)?.escopo;
+  const papelEfetivo: Role | null = vinculoRestrito ? "agent" : ((effectiveRole as Role | null) ?? null);
+  const rank = papelEfetivo ? (ROLE_RANK[papelEfetivo] ?? 0) : 0;
 
   // MFA como política de SESSÃO, não só de cadastro.
   //
@@ -323,7 +333,7 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
       organizationId: org.orgId,
       resourceType: resource ?? null,
       requestId,
-      metadata: { reason: "mfa_required", effective_role: effectiveRole ?? null },
+      metadata: { reason: "mfa_required", effective_role: papelEfetivo ?? null },
     });
     return { ok: false, response: fail("mfa_required", t(MENSAGEM_DE_MFA), 403, { requestId }) };
   }
@@ -336,7 +346,11 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
       organizationId: org.orgId,
       resourceType: resource ?? null,
       requestId,
-      metadata: { required_role: min, effective_role: effectiveRole ?? null },
+      metadata: {
+        required_role: min,
+        effective_role: papelEfetivo ?? null,
+        ...(vinculoRestrito ? { vinculo_restrito: true } : {}),
+      },
     });
     return {
       ok: false,
@@ -346,5 +360,9 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
     };
   }
 
-  return { ok: true, user, org: { ...org, role: effectiveRole as Role } };
+  return {
+    ok: true,
+    user,
+    org: { ...org, role: papelEfetivo as Role, ...(vinculoRestrito ? { vinculo_restrito: true as const } : {}) },
+  };
 }
