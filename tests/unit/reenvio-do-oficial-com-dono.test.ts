@@ -235,11 +235,14 @@ describe("reenvio do oficial numa conversa atribuída a uma pessoa", () => {
 
   it("contato vetado (opt-out, handoff forçado, bloqueado ou interno) → não sai, mesmo com a opção", async () => {
     const { d, send } = deps();
-    const { pool } = fakePool({ opcao: true, contatoVetado: true });
+    const { pool, sqls } = fakePool({ opcao: true, contatoVetado: true });
     await criarHandler(d)(jobDoReenvio(), pool, { workerId: "w1" });
 
+    // O veto veio do estado do contato, lido para ESTE contato.
+    expect(sqls.find((s) => s.sql.includes("as contato_vetado"))?.params).toEqual([ORG, LEAD]);
     expect(h.runBeforeSend).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+    expect(eventos(sqls)).toContain("oficial_reenvio_nao_enviado");
     expect(h.criarTarefaDeAlerta).toHaveBeenCalledOnce();
   });
 
@@ -257,9 +260,12 @@ describe("reenvio do oficial numa conversa atribuída a uma pessoa", () => {
 
   it("uma pessoa da equipe falou depois da falha → não reenvia, tarefa, e nem chega à cadeia", async () => {
     const { d, send } = deps();
-    const { pool } = fakePool({ opcao: true, equipeFalou: true });
+    const { pool, sqls } = fakePool({ opcao: true, equipeFalou: true });
     await criarHandler(d)(jobDoReenvio(), pool, { workerId: "w1" });
 
+    // Parou antes do envio: nem a opção do fluxo foi consultada.
+    expect(sqls.some((s) => s.sql.includes("select p.send_when_assigned"))).toBe(false);
+    expect(eventos(sqls)).toContain("oficial_reenvio_nao_enviado");
     expect(h.runBeforeSend).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(h.criarTarefaDeAlerta).toHaveBeenCalledOnce();
