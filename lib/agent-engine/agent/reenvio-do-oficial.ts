@@ -35,6 +35,22 @@ import { variaveisDoModeloSchema } from '@/lib/channels/meta/variaveis-do-fluxo'
 
 export const MODO_DO_REENVIO_OFICIAL = 'reenvio_oficial' as const;
 
+/**
+ * A inscrição de um envio fixo do follow-up, para a opção "enviar mesmo com a
+ * conversa atribuída" (`send_when_assigned`). O passo comum a leva em
+ * `followup_enrollment_id`; o reenvio automático do oficial, em
+ * `reenvio.enrollment_id`. Sem inscrição, a opção não vale (`null`).
+ */
+export function inscricaoDoEnvio(payload: Record<string, unknown> | null | undefined): string | null {
+  if (!payload) return null;
+  if (typeof payload.followup_enrollment_id === 'string') return payload.followup_enrollment_id;
+  const reenvio = payload.reenvio as { enrollment_id?: unknown } | null | undefined;
+  if (payload.mode === MODO_DO_REENVIO_OFICIAL && reenvio && typeof reenvio.enrollment_id === 'string') {
+    return reenvio.enrollment_id;
+  }
+  return null;
+}
+
 /** O que o webhook grava no payload do job (`payload.reenvio`). */
 export const reenvioOficialSchema = z.object({
   enrollment_id: z.string().uuid(),

@@ -108,6 +108,7 @@ import {
   MODO_DO_REENVIO_OFICIAL,
   avisoDoPassoRecusado,
   executarReenvioDoOficial,
+  inscricaoDoEnvio,
   reenvioOficialSchema,
   type PassoDoReenvio,
 } from './reenvio-do-oficial';
@@ -2003,10 +2004,9 @@ async function sendFixedOutbound(
     const liberado = await liberaEnvioComODono(pool, {
       organizationId: tenantId,
       contactId: leadId,
-      enrollmentId:
-        typeof job.payload.followup_enrollment_id === 'string'
-          ? job.payload.followup_enrollment_id
-          : null,
+      // O reenvio automático do oficial leva a inscrição dentro de `reenvio`:
+      // sem ler de lá, a opção do fluxo nunca valia para ele (caso real 25/12).
+      enrollmentId: inscricaoDoEnvio(job.payload),
     });
     if (!liberado) {
       // Três causas no MESMO veto (#2353): handoff humano (`force_human`), a marca
