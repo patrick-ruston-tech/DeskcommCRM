@@ -1,5 +1,5 @@
 ---
-impacto: correcao
+impacto: nada_mudou
 secao: corrigido
 titulo: O reenvio automático do WhatsApp oficial respeita a opção "enviar com a conversa atribuída"
 ---
