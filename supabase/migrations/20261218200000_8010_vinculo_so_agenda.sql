@@ -27,8 +27,8 @@
 --
 -- ═══ Desfazer ═══
 --
--- o SQL de desfazer na descrição do PR que trouxe esta migration: apaga as
--- policies `*_escopo_select`, devolve as três funções e as 5 policies de
+-- o SQL de desfazer está em supabase/migrations/8010-migration-patrick.md
+-- (seção Rollback): apaga as policies `*_escopo_select`, devolve as três funções e as 5 policies de
 -- storage ao texto anterior e remove a coluna. Antes, `update user_organizations
 -- set escopo = null` nos vínculos restritos ou revogá-los.
 
