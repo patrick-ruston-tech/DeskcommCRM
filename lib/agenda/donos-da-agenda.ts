@@ -37,7 +37,14 @@ import { createClient } from "@/lib/supabase/server";
  */
 export async function donosDaAgenda(
   organizationId: string,
+  /**
+   * Migration 8010: o vínculo só agenda vê a agenda de UM dono — ele mesmo.
+   * Quem chama passa o próprio id quando a sessão é restrita; a lista de
+   * membros sai pelo client de serviço, então o corte é aqui.
+   */
+  apenasDe?: string,
 ): Promise<{ donos: string[]; erro: string | null }> {
+  if (apenasDe) return { donos: [apenasDe], erro: null };
   const client = isServiceRoleConfigured() ? createAdminClient() : await createClient();
   const { data, error } = await client
     .from("user_organizations")

@@ -22,6 +22,7 @@ import { cookies, headers } from "next/headers";
 import { agindoPeloPoderDePlataforma } from "@/lib/auth/poder-de-plataforma";
 import { redirect } from "next/navigation";
 import { safeNext } from "@/lib/auth/safe-next";
+import { normalizarEscopo, requisicaoEnxergaOEscopo } from "@/lib/auth/escopo";
 import { senhaProvisoriaPendente } from "@/lib/auth/senha-provisoria";
 import { estadoDoModuloComMemoPositivo } from "@/lib/instalacao/modulos";
 import { logger } from "@/lib/logger";
@@ -46,6 +47,8 @@ interface RawMembershipRow {
   role: string;
   /** #3876: senha definida por quem administra, ainda não trocada. */
   senha_provisoria?: boolean | null;
+  /** Migration 8010: vínculo só agenda (`lib/auth/escopo.ts`). Nulo = acesso de sempre. */
+  escopo?: unknown;
   /** Só para ORDENAR — a lista decide qual organização fica ativa sem cookie. */
   accepted_at?: string | null;
   organizations: OrgJoin | OrgJoin[] | null;
@@ -241,7 +244,7 @@ async function lerPermissoes(
           // issue #1341 acabou de engordar), e o alias traz só as portas da EMPRESA.
           // `timezone` veio do main (fuso da organização nas listas, #1290) e convive
           // com o alias: um embed por relação, sem renomear o que já existia.
-          "organization_id, role, interface_settings, senha_provisoria, accepted_at, organizations!user_organizations_organization_id_fkey(display_name, locale, timezone, currency, country, status, suspended_kind), interface_da_empresa:organizations!user_organizations_organization_id_fkey(interface_settings)",
+          "organization_id, role, interface_settings, senha_provisoria, accepted_at, escopo, organizations!user_organizations_organization_id_fkey(display_name, locale, timezone, currency, country, status, suspended_kind), interface_da_empresa:organizations!user_organizations_organization_id_fkey(interface_settings)",
         )
         .eq("user_id", userId)
         .is("revoked_at", null)
@@ -310,6 +313,8 @@ async function lerPermissoes(
       // escrita nova, ou payload sem a coluna) é "não deve nada" — o passado,
       // inclusive todo convite, continua exatamente como era.
       senha_provisoria: row.senha_provisoria === true,
+      // Só aparece quando há restrição: o vínculo de sempre fica idêntico.
+      ...(normalizarEscopo(row.escopo) ? { escopo: normalizarEscopo(row.escopo) } : {}),
     };
   });
 
@@ -593,10 +598,21 @@ export const loadAuthUser = cache(async (): Promise<AuthUser | null> => {
     idioma,
     timezone,
     agency_org_ids: agencyOrgIds,
-    organizations: memberships,
+    // Migration 8010: o vínculo só agenda some de toda requisição fora da lista
+    // do escopo e de toda Server Action (`lib/auth/escopo.ts`). O filtro fica
+    // FORA do cache curto de permissões, porque depende da requisição.
+    organizations: await membershipsDaRequisicao(memberships),
     support,
   };
 });
+
+async function membershipsDaRequisicao(
+  memberships: UserOrgMembership[],
+): Promise<UserOrgMembership[]> {
+  if (!memberships.some((m) => m.escopo)) return memberships;
+  if (await requisicaoEnxergaOEscopo()) return memberships;
+  return memberships.filter((m) => !m.escopo);
+}
 
 /**
  * O `user_metadata` CRU da sessão desta requisição — `{}` quando não há.

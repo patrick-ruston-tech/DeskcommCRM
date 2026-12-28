@@ -169,7 +169,10 @@ function policiesVivas(tabela: string): Record<string, { usando: string; check: 
     select cmd || E'\\t' || replace(coalesce(qual, ''), chr(10), ' ')
              || E'\\t' || replace(coalesce(with_check, ''), chr(10), ' ')
       from pg_policies
-     where schemaname = 'public' and tablename = '${tabela}' and permissive = 'PERMISSIVE';
+     where schemaname = 'public' and tablename = '${tabela}' and permissive = 'PERMISSIVE'
+       -- Migration 8010: a leitura do vínculo só agenda é uma 2ª policy de SELECT,
+       -- que não é a regra da tela; o mapa guarda uma por comando.
+       and policyname not like '%\\_escopo\\_select';
   `)) {
     const [cmd, usando, check] = linha.split("\t");
     if (!cmd) continue;
