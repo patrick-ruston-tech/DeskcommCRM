@@ -39,7 +39,14 @@ interface RawTemplate {
   components?: unknown[];
   rejected_reason?: string | null;
   parameter_format?: string | null;
-  error?: { message?: string; code?: number | string; type?: string };
+  error?: {
+    message?: string;
+    code?: number | string;
+    type?: string;
+    error_subcode?: number | string;
+    error_user_title?: string;
+    error_user_msg?: string;
+  };
 }
 
 /** O que o binding resolve antes de qualquer chamada: a conta e quem assina. */
@@ -58,11 +65,25 @@ type Escopo = ChannelTenantScope & { sessionRef: string };
  * mostra `message`; o canal oficial usa os dois para dizer
  * "a conta não tem `whatsapp_business_management`" em vez de "não deu".
  */
+/**
+ * O que a plataforma explica PARA QUEM OPERA, além do `message` técnico: o
+ * `error_user_title`/`error_user_msg` (texto escrito para a pessoa, ex.: "não é
+ * possível editar um modelo em análise") e o `error_subcode`, que é o que
+ * distingue dois `code 100`. Sem isto a tela só sabia dizer "a plataforma
+ * recusou o modelo" — e o operador tentava de novo, igual, sete vezes.
+ */
+export interface DetalhesDaRecusa {
+  subcodigo: string | null;
+  titulo: string | null;
+  mensagemAoUsuario: string | null;
+}
+
 export class ErroDeModelosDaGraph extends Error {
   constructor(
     message: string,
     readonly status: number | null,
     readonly codigo: string | null,
+    readonly detalhes: DetalhesDaRecusa = { subcodigo: null, titulo: null, mensagemAoUsuario: null },
   ) {
     super(message);
     this.name = "ErroDeModelosDaGraph";
@@ -112,11 +133,18 @@ function erroDaGraph(
   json: RawTemplate | null,
   acao: string,
 ): ErroDeModelosDaGraph {
-  const codigo = json?.error?.code === undefined || json?.error?.code === null ? null : String(json.error.code);
+  const e = json?.error;
+  const codigo = e?.code === undefined || e?.code === null ? null : String(e.code);
+  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   return new ErroDeModelosDaGraph(
-    `${rotulo}_${acao}: ${res.status} ${json?.error?.message ?? ""}`.trim(),
+    `${rotulo}_${acao}: ${res.status} ${e?.message ?? ""}`.trim(),
     res.status,
     codigo,
+    {
+      subcodigo: e?.error_subcode === undefined || e?.error_subcode === null ? null : String(e.error_subcode),
+      titulo: texto(e?.error_user_title),
+      mensagemAoUsuario: texto(e?.error_user_msg),
+    },
   );
 }
 
@@ -341,14 +369,28 @@ export function erroDePermissaoDeGestao(err: unknown): boolean {
  */
 export function recusaDeConteudoDoModelo(
   err: unknown,
-): { codigo: string | null; motivo: string; acesso: boolean } | null {
+): {
+  codigo: string | null;
+  subcodigo: string | null;
+  titulo: string | null;
+  mensagemAoUsuario: string | null;
+  motivo: string;
+  acesso: boolean;
+} | null {
   if (!(err instanceof ErroDeModelosDaGraph)) return null;
   // 5xx é falha da plataforma, não do modelo; 4xx é o payload dela sendo recusado.
   if (err.status === null || err.status < 400 || err.status >= 500) return null;
   if (erroDePermissaoDeGestao(err)) return null;
   // `rotulo_acao: 400 <motivo da plataforma>` → só o motivo interessa à tela.
   const motivo = err.message.replace(/^[^:]+:\s*\d{3}\s*/, "").trim();
-  return { codigo: err.codigo, motivo, acesso: err.codigo === "190" };
+  return {
+    codigo: err.codigo,
+    subcodigo: err.detalhes.subcodigo,
+    titulo: err.detalhes.titulo,
+    mensagemAoUsuario: err.detalhes.mensagemAoUsuario,
+    motivo,
+    acesso: err.codigo === "190",
+  };
 }
 
 export type { ChannelTemplate, ChannelTemplateDraft };

@@ -129,6 +129,19 @@ function textPreviews(components: unknown): Array<{ onde: string; text: string }
   return out;
 }
 
+
+/** Status em que a Meta recusa a edição da definição. */
+const STATUS_SEM_EDICAO = new Set(["PENDING", "IN_APPEAL"]);
+
+/** Alguma das linhas deste modelo (nesta conexão) está em análise? */
+async function modeloEmAnalise(ids: string[]): Promise<boolean> {
+  const { data, error } = await createAdminClient().from("meta_templates").select("id, status").in("id", ids);
+  if (error) return false;
+  return ((data ?? []) as { status?: string | null }[]).some((l) =>
+    STATUS_SEM_EDICAO.has(String(l.status ?? "").toUpperCase()),
+  );
+}
+
 type OrgGate =
   /** `userId` só é usado no audit das ações de escrita (#3635). */
   | { autorizado: true; orgId: string; userId: string; idioma: Idioma }
@@ -363,8 +376,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       // A plataforma acha o modelo pelo NOME dentro da WABA oficial. Um homônimo
       // de outra conexão (o parceiro) listado no espelho não pode virar edição —
       // ou apagamento, que é irreversível — na conta oficial.
-      if ((await linhasDoModeloNaConexao(createAdminClient(), escopo, corpo)).length === 0) {
+      const idsDoModelo = await linhasDoModeloNaConexao(createAdminClient(), escopo, corpo);
+      if (idsDoModelo.length === 0) {
         return fail("not_found", t("Este modelo não é da conta oficial desta conexão."), 404, { requestId });
+      }
+      // Em análise (PENDING) ou em recurso (IN_APPEAL) a Meta NÃO deixa editar —
+      // e a recusa dela volta como um `code 100` genérico. Barrar aqui, antes da
+      // plataforma, é o que dá ao operador o motivo certo na primeira tentativa
+      // (em 17/12 foram sete tentativas iguais contra a mesma recusa).
+      if (corpo.acao === "editar" && (await modeloEmAnalise(idsDoModelo))) {
+        return fail("failed_precondition", t("A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado."), 409, {
+          requestId,
+          details: { motivo: "modelo_em_analise" },
+        });
       }
       // Só DEPOIS de saber que o modelo é desta conexão: nada sobe à Meta à toa.
       if (corpo.acao === "editar") corpo.components = await prepararMidia(corpo.components);
@@ -464,16 +488,54 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // não interface: não se traduz).
     const recusa = recusaDeConteudoDoModelo(err);
     if (recusa) {
-      return fail(
-        "validation_failed",
-        recusa.acesso
-          ? t("O acesso à conta do WhatsApp expirou. Reconecte o número e tente de novo.")
-          : t(
+      // O diagnóstico fica no `api_audit_log`: a tela mostra a recusa, mas some
+      // quando o toast fecha, e "por que a Meta recusou ontem?" é pergunta de depois.
+      if (corpo.acao === "criar" || corpo.acao === "editar") {
+        await audit({
+          action: "template.rejected_by_platform",
+          actorUserId: r.userId,
+          organizationId: r.orgId,
+          resourceType: "channel_session",
+          resourceId: sessao.id,
+          requestId,
+          metadata: {
+            acao: corpo.acao,
+            name: corpo.name,
+            language: corpo.language,
+            codigo: recusa.codigo,
+            subcodigo: recusa.subcodigo,
+            titulo: recusa.titulo,
+            mensagem: recusa.mensagemAoUsuario,
+            motivo: recusa.motivo,
+          },
+        });
+      }
+      // O que a Meta escreveu PARA A PESSOA (título + mensagem), com code e
+      // subcode — e só na falta dele a frase genérica de antes.
+      const daPlataforma = [recusa.titulo, recusa.mensagemAoUsuario].filter(Boolean).join(": ");
+      const codigos = [
+        recusa.codigo ? `code ${recusa.codigo}` : null,
+        recusa.subcodigo ? `subcode ${recusa.subcodigo}` : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const mensagem = recusa.acesso
+        ? t("O acesso à conta do WhatsApp expirou. Reconecte o número e tente de novo.")
+        : daPlataforma
+          ? `${t("A Meta recusou o modelo:")} ${daPlataforma}${codigos ? ` (${codigos})` : ""}`
+          : `${t(
               "A plataforma recusou o modelo. Confira nome, categoria, cabeçalho, corpo e exemplos e tente de novo.",
-            ),
-        422,
-        { requestId, details: { codigo: recusa.codigo, motivo: recusa.motivo } },
-      );
+            )}${codigos ? ` (${codigos})` : ""}`;
+      return fail("validation_failed", mensagem, 422, {
+        requestId,
+        details: {
+          codigo: recusa.codigo,
+          subcodigo: recusa.subcodigo,
+          titulo: recusa.titulo,
+          mensagem: recusa.mensagemAoUsuario,
+          motivo: recusa.motivo,
+        },
+      });
     }
     // Conexão sem conta/token não é falha da plataforma, é PRECONDIÇÃO da nossa
     // configuração: 409 com o motivo, e não 502 pedindo para tentar de novo.

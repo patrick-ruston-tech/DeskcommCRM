@@ -4534,6 +4534,8 @@
   "Agent não encontrado nesta organização.": "此组织中未找到 AI 智能体。",
   "Agent não tem versão para duplicar.": "AI 智能体没有可复制的版本。",
   "A imagem precisa ter até 5 MB.": "图片大小不能超过 5 MB。",
+  "A Meta recusou o modelo:": "Meta 拒绝了该模板：",
+  "A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.": "Meta 仅允许在模板获批、被拒或暂停后进行编辑。请等待结果。",
   "Não foi possível preparar a mídia do cabeçalho. Confira o arquivo e tente de novo.": "无法准备标题媒体。请检查文件后重试。",
   "O arquivo não é um PDF válido.": "该文件不是有效的 PDF。",
   "O PDF precisa ter até 10 MB.": "PDF 大小不能超过 10 MB。",

@@ -14268,6 +14268,8 @@ export const DICIONARIO: Traducoes = {
   "Agent não encontrado nesta organização.": { es: "Agente no encontrado en esta organización." },
   "Agent não tem versão para duplicar.": { es: "El agente no tiene versión para duplicar." },
   "A imagem precisa ter até 5 MB.": { es: "La imagen no debe superar los 5 MB." },
+  "A Meta recusou o modelo:": { es: "Meta rechazó la plantilla:" },
+  "A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.": { es: "Meta solo permite editar después de aprobar, rechazar o pausar. Espera el resultado." },
   "Não foi possível preparar a mídia do cabeçalho. Confira o arquivo e tente de novo.": { es: "No fue posible preparar el archivo del encabezado. Revisa el archivo e inténtalo de nuevo." },
   "O arquivo não é um PDF válido.": { es: "El archivo no es un PDF válido." },
   "O PDF precisa ter até 10 MB.": { es: "El PDF no debe superar los 10 MB." },

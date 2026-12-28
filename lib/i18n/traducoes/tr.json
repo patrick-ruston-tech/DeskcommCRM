@@ -424,6 +424,8 @@
   "A hora final precisa ser maior que a inicial.": "Bitiş saati başlangıç saatinden sonra olmalıdır.",
   "A imagem precisa ser JPG ou PNG.": "Görsel JPG veya PNG olmalıdır.",
   "A imagem precisa ter até 5 MB.": "Görsel en fazla 5 MB olmalıdır.",
+  "A Meta recusou o modelo:": "Meta şablonu reddetti:",
+  "A Meta só permite editar depois de aprovar, recusar ou pausar. Aguarde o resultado.": "Meta yalnızca şablon onaylandıktan, reddedildikten veya duraklatıldıktan sonra düzenlemeye izin verir. Sonucu bekleyin.",
   "Não foi possível preparar a mídia do cabeçalho. Confira o arquivo e tente de novo.": "Başlık medyası hazırlanamadı. Dosyayı kontrol edip tekrar deneyin.",
   "O arquivo não é um PDF válido.": "Dosya geçerli bir PDF değil.",
   "O PDF precisa ter até 10 MB.": "PDF en fazla 10 MB olmalıdır.",
