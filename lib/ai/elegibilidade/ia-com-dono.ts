@@ -70,13 +70,30 @@ export function lerModoIaComDono(metadata: unknown): boolean {
 export function metadataComModoIaComDono(
   metadata: unknown,
   ligado: boolean,
+  opcoes: { agora?: Date; donoUserId?: string | null } = {},
 ): Record<string, unknown> {
   const base =
     metadata && typeof metadata === "object" && !Array.isArray(metadata)
       ? { ...(metadata as Record<string, unknown>) }
       : {};
-  if (ligado) return { ...base, [CHAVE_DA_IA_COM_DONO]: true };
+  // Uma pessoa mexeu no interruptor: o modo deixa de ser "da regra" (8011).
+  // Ligar à mão tira a marca automática e a recusa — a presença não pausa mais
+  // esta conversa. Desligar à mão, quando há relógio (`agora`), grava a recusa
+  // explícita: a regra não religa o que alguém desligou.
+  delete base[CHAVE_DA_IA_COM_DONO_AUTOMATICA];
+  if (ligado) {
+    delete base[CHAVE_DA_RECUSA_DA_IA_COM_DONO];
+    return { ...base, [CHAVE_DA_IA_COM_DONO]: true };
+  }
   delete base[CHAVE_DA_IA_COM_DONO];
+  // A recusa é DO DONO de agora: depois que a conversa muda de mãos, ela não
+  // vale para o novo dono (a regra de presença lê `dono_user_id`).
+  if (opcoes.agora) {
+    base[CHAVE_DA_RECUSA_DA_IA_COM_DONO] = {
+      em: opcoes.agora.toISOString(),
+      dono_user_id: opcoes.donoUserId ?? null,
+    };
+  }
   return base;
 }
 
@@ -92,7 +109,10 @@ export function modoProtegeODono(e: {
   metadata: unknown;
   assignedToUserId: string | null;
 }): boolean {
-  return lerModoIaComDono(e.metadata) && (e.assignedToUserId ?? null) !== null;
+  // Modo ligado PELA REGRA de presença (8011) só protege enquanto está ativo:
+  // pausado (o dono voltou) ou de outro dono, a conversa segue a régua normal de
+  // devolução — senão a primeira ausência travaria a devolução para sempre.
+  return (e.assignedToUserId ?? null) !== null && iaComDonoAtiva(e.metadata, e.assignedToUserId);
 }
 
 /**
@@ -105,4 +125,57 @@ export function modoProtegeODono(e: {
  */
 export function donoHumanoVetaIA(e: { assigneeKind: string | null; iaComDono: boolean }): boolean {
   return e.assigneeKind === "user" && !e.iaComDono;
+}
+
+/*
+ * ─── O modo ligado PELA REGRA de presença (migration 8011) ──────────────────
+ *
+ * `metadata.ia_com_dono_auto` marca a conversa em que quem ligou o modo foi a
+ * regra "IA com o dono quando o dono sai" (`lib/atendimento/ia-com-dono-ausente.ts`),
+ * e não uma pessoa. Com `pausado_em`, o dono voltou: o gate veta turno NOVO.
+ * O guarda de envio (`iaVetadaNoEnvio`) continua lendo só `lerModoIaComDono`,
+ * de propósito — o turno que já está saindo termina.
+ *
+ * `metadata.ia_com_dono_recusado_em` é a recusa explícita (o interruptor da
+ * tela desligado por alguém): a regra não religa aquela conversa.
+ */
+
+/** Chave da marca do modo automático em `conversations.metadata`. */
+export const CHAVE_DA_IA_COM_DONO_AUTOMATICA = "ia_com_dono_auto";
+
+/** Chave da recusa explícita em `conversations.metadata`. */
+export const CHAVE_DA_RECUSA_DA_IA_COM_DONO = "ia_com_dono_recusado_em";
+
+export interface MarcaDoModoAutomatico {
+  donoUserId: string | null;
+  pausado: boolean;
+}
+
+/** A marca do modo automático, lida sem confiar na forma. `null` = não há marca. */
+export function lerModoAutomatico(metadata: unknown): MarcaDoModoAutomatico | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
+  const bruto = (metadata as Record<string, unknown>)[CHAVE_DA_IA_COM_DONO_AUTOMATICA];
+  if (!bruto || typeof bruto !== "object" || Array.isArray(bruto)) return null;
+  const m = bruto as Record<string, unknown>;
+  return {
+    donoUserId: typeof m.dono_user_id === "string" ? m.dono_user_id : null,
+    pausado: m.pausado_em !== undefined && m.pausado_em !== null,
+  };
+}
+
+/**
+ * O modo "IA com o dono" está ATIVO para turno novo?
+ *
+ * Ligado à mão: o mesmo de `lerModoIaComDono`. Ligado pela regra: só enquanto
+ * não está pausado E o dono da marca ainda é o dono da conversa. Quem não sabe
+ * o dono (`assignedToUserId === undefined`) recebe o modo automático como
+ * pausado — falha FECHADA: a IA não fala por cima de ninguém por falta de leitura.
+ */
+export function iaComDonoAtiva(metadata: unknown, assignedToUserId?: string | null): boolean {
+  if (!lerModoIaComDono(metadata)) return false;
+  const auto = lerModoAutomatico(metadata);
+  if (auto === null) return true;
+  if (auto.pausado) return false;
+  if (assignedToUserId === undefined) return false;
+  return auto.donoUserId !== null && auto.donoUserId === assignedToUserId;
 }

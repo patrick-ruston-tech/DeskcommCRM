@@ -31,7 +31,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ApiError } from "@/lib/api/types";
 import { decidirPreGoLiveDoCanalViaSupabase } from "@/lib/ai/elegibilidade/consulta-pre-go-live";
-import { lerModoIaComDono } from "@/lib/ai/elegibilidade/ia-com-dono";
+import { lerModoAutomatico, lerModoIaComDono } from "@/lib/ai/elegibilidade/ia-com-dono";
+import { pausarIaComDonoDoDono } from "@/lib/atendimento/ia-com-dono-ausente";
 import type { Actor, HandlerCtx } from "@/lib/api/handlers/types";
 import { audit, isServiceRoleConfigured } from "@/lib/audit";
 import { metadataDoModulo } from "@/lib/audit/ator-modulo";
@@ -2218,6 +2219,13 @@ export async function sendMessageHandler(
     // IA para responder junto dela, e calar para sempre na primeira fala dela
     // desligaria em silêncio o que ela acabou de pedir.
     const ehDonoSemIaJunto = ehResponsavel && !lerModoIaComDono(c.metadata);
+    // A regra "IA com o dono quando o dono sai" (8011): a mensagem manual do
+    // dono é a prova mais forte de que ele está aqui. O modo ligado pela regra se
+    // cala NA HORA em todas as conversas dele — sem esperar a batida de presença
+    // nem o cron. Sem `await`: nunca lança, e o envio não espera.
+    if (ehResponsavel && remetenteUserId && lerModoAutomatico(c.metadata) !== null) {
+      void pausarIaComDonoDoDono(createAdminClient(), c.organization_id, remetenteUserId);
+    }
     if (ehDonoSemIaJunto) {
       if (c.bot_silenced_until !== "infinity") {
         conversationUpdate.bot_silenced_until = "infinity";

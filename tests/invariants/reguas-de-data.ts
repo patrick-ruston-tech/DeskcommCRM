@@ -55,6 +55,7 @@ import { midiaDerivavelPendente } from "@/lib/agent-engine/edge/crm/midia-deriva
 import { idadeNoStatusEmMs } from "@/lib/agent-engine/edge/crm/session-reconciler";
 import { normalizarInstante } from "@/lib/ai/elegibilidade/gate";
 import { quandoCombinado } from "@/lib/atendimento/aviso-retorno-descartado";
+import { motivoDaAusencia } from "@/lib/atendimento/ia-com-dono-ausente";
 import { estaPresente } from "@/lib/atendimento/presenca";
 import { acaoDaAgenda } from "@/lib/channels/agenda-de-pausa";
 import { criarPorta } from "@/lib/db";
@@ -196,6 +197,28 @@ export function reguasDeData(pool: pg.Pool): ReguaDeData[] {
       entrada: "valor",
       exercitar: (valorCru) =>
         estaPresente(valorCru as string | Date | null | undefined, new Date(CHEGADA_MS + 60_000)),
+    },
+    {
+      nome: "motivoDaAusencia",
+      onde: "lib/atendimento/ia-com-dono-ausente.ts:107",
+      // A regra "IA com o dono quando o dono sai" (8011): `attendant_availability
+      // .last_activity_at` (timestamptz) decide se o dono está AUSENTE e a IA
+      // assume a conversa dele. A normalização mora em `instante()` (privada,
+      // o sítio que a catraca acusou). Recusar o `Date` marcaria o dono ativo
+      // como ausente — a IA falaria por cima dele.
+      entrada: "valor",
+      exercitar: (valorCru) =>
+        motivoDaAusencia(
+          {
+            isAvailable: true,
+            schedule: {},
+            onlineAnyTime: true,
+            ultimaAtividadeEm: valorCru as string | Date | null,
+            ultimaMensagemManualEm: null,
+          },
+          new Date(CHEGADA_MS + 60_000),
+          10,
+        ) === null,
     },
     {
       nome: "acaoDaAgenda",

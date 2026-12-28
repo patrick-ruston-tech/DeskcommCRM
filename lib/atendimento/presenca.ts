@@ -109,3 +109,23 @@ export function deveEmitirSinal(input: { ultimoEnvioEm: Date | null; now: Date }
     input.now.getTime() - input.ultimoEnvioEm.getTime() >= INTERVALO_DO_SINAL_SEGUNDOS * 1000
   );
 }
+
+/**
+ * Janela de ATIVIDADE REAL na tela (migration 8011).
+ *
+ * A presença acima é do navegador; esta é da pessoa. Uma batida é "ativa" quando
+ * a aba está visível E houve interação (clique, tecla, rolagem, toque, mouse)
+ * nos últimos `JANELA_DE_ATIVIDADE_SEGUNDOS`. Só a batida ativa carimba
+ * `last_activity_at` — o sinal que a regra "IA com o dono quando o dono sai"
+ * lê, porque `last_heartbeat_at` conta aba esquecida aberta.
+ */
+export const JANELA_DE_ATIVIDADE_SEGUNDOS = 300;
+
+export function estaAtivoNaTela(input: {
+  visivel: boolean;
+  ultimaInteracaoEm: Date | null;
+  now: Date;
+}): boolean {
+  if (!input.visivel || input.ultimaInteracaoEm === null) return false;
+  return input.now.getTime() - input.ultimaInteracaoEm.getTime() <= JANELA_DE_ATIVIDADE_SEGUNDOS * 1000;
+}

@@ -200,6 +200,9 @@ export const AUDIT_ACTIONS = [
   // tenha resposta sem abrir o histórico inteiro.
   "conversation.ai_with_owner_enabled",
   "conversation.ai_with_owner_disabled",
+  // Rodada do cron da regra "IA com o dono quando o dono sai" (migration 8011):
+  // só quando ligou, pausou, limpou ou reenfileirou algo (ou falhou).
+  "conversation.ai_with_owner_auto_run",
   "conversation.tags_changed",
   // (migration 9062) Mudar a FILA de uma conversa é decisão auditável: quem
   // escolheu, de qual fila para qual, e se aquilo disparou redistribuição. Sem

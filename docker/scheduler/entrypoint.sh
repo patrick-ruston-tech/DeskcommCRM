@@ -52,12 +52,17 @@ APP_ORIGIN="http://app:3000"
 # `handoff-devolucao`, 5 em 5 minutos, pelo mesmo motivo: o piso do prazo é
 # 5 min e uma varredura por minuto seriam 60 varreduras/h em toda instalação
 # para um prazo que a maioria deixa em dezenas de minutos.
+#
+# A IA COM O DONO QUANDO O DONO SAI (migration 8011) roda a cada minuto: a
+# histerese é de minutos (padrão 10) e a volta do dono já pausa na hora pela
+# batida de presença. Organização sem a regra ligada custa uma leitura.
 CRONS="
 * * * * *|240|api/v1/cron/prospecting
 * * * * *|25|api/v1/cron/agent-dispatcher
 * * * * *|25|api/v1/cron/followup-flow-worker
 * * * * *|45|api/v1/cron/event-log-drain
 * * * * *|25|api/v1/cron/routing-worker
+* * * * *|25|api/v1/cron/ia-com-dono-ausente
 */5 * * * *|25|api/v1/cron/recover-stuck-messages
 */5 * * * *|25|api/v1/cron/recover-stuck-calls
 * * * * *|25|api/v1/cron/proposta-travada
