@@ -35,15 +35,19 @@ import { portaDaAplicacao } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { criarTarefaInterna } from "@/lib/tarefas/criar-tarefa";
 import { registrarCaptacao } from "@/lib/webhooks/captacao";
+import { gravarLigacaoDo3C } from "@/lib/telefonia/registrar-ligacao";
 import { pedirTranscricao } from "@/lib/webhooks/tres-c-transcricao";
 import {
   CONECTOU,
-  ETAPA_DA_CATEGORIA,
   EVENTO_CONECTOU,
-  MOTIVO_DA_PERDA_DO_TRES_C,
+  motivoDaPerdaDoTresC,
   campanhaPermitida,
   categoriaDaTabulacao,
+  etapaDaCategoria,
   lerEventoDoTresC,
+  ligacaoAtendida,
+  registrarForaDoFiltro,
+  type RegraDeRegistro,
   marcadorDaChamada,
   normalizarRotulo,
   tarefaDaCategoria,
@@ -57,6 +61,10 @@ export interface FonteDoTresC {
   default_pipeline_id: string | null;
   /** `field_map.campanhas`: só estas campanhas (id ou nome) movem ou criam tarefa. */
   campanhas?: string[] | null;
+  /** `field_map.etapas`: a etapa de cada categoria neste funil (sobrepõe o padrão). */
+  etapas?: Partial<Record<CategoriaDaTabulacao, string | null>> | null;
+  /** `field_map.registrar_ligacoes`: o que fora do filtro ainda fica registrado. */
+  registrarLigacoes?: RegraDeRegistro | null;
 }
 
 export interface EntradaDoTresC {
@@ -90,12 +98,14 @@ export interface ResultadoDoTresC {
   tarefaId?: string | null;
   /** O pedido de transcrição foi publicado no `event_log`? */
   transcricaoPedida?: boolean;
+  /** A ligação ficou gravada no negócio (`voice_calls` + linha do tempo)? */
+  ligacaoGravada?: "gravada" | "ja_existia" | "falhou" | "sem_telefone";
 }
 
 /** A coluna de `custom_fields` do negócio que guarda `cv-<id>`. */
 export const CAMPO_DO_IDENTIFICADOR = "cv_id";
 
-interface NegocioAchado {
+export interface NegocioAchado {
   id: string;
   stage_id: string | null;
   contact_id: string | null;
@@ -105,7 +115,7 @@ interface NegocioAchado {
 
 const COLUNAS_DO_NEGOCIO = "id, stage_id, contact_id, owner_user_id, status";
 
-async function acharNegocio(
+export async function acharNegocio(
   admin: SupabaseClient,
   orgId: string,
   pipelineId: string,
@@ -174,6 +184,17 @@ async function etapasDoFunil(admin: SupabaseClient, orgId: string, pipelineId: s
   return ((data as Etapa[] | null) ?? []).map((e) => ({ ...e, position: Number(e.position) }));
 }
 
+/** O `settings` do funil (rótulos de perda). Falha de leitura vira null → "other". */
+async function settingsDoFunil(admin: SupabaseClient, orgId: string, pipelineId: string): Promise<unknown> {
+  const { data } = await admin
+    .from("crm_pipelines")
+    .select("settings")
+    .eq("organization_id", orgId)
+    .eq("id", pipelineId)
+    .maybeSingle();
+  return (data as { settings?: unknown } | null)?.settings ?? null;
+}
+
 /** A tarefa desta chamada já existe? (o reenvio depois de uma falha no meio) */
 async function tarefaJaCriada(admin: SupabaseClient, orgId: string, leadId: string, marcador: string): Promise<boolean> {
   const { data, error } = await admin
@@ -187,6 +208,93 @@ async function tarefaJaCriada(admin: SupabaseClient, orgId: string, leadId: stri
   return ((data as Array<{ description: string | null }> | null) ?? []).some((t) =>
     (t.description ?? "").includes(marcador),
   );
+}
+
+/**
+ * O negócio ABERTO do contato com este telefone em QUALQUER funil da
+ * organização (o mais recente). Só para registrar a ligação (fork 8004).
+ */
+export async function acharNegocioEmQualquerFunil(
+  admin: SupabaseClient,
+  orgId: string,
+  telefone: string | null,
+): Promise<NegocioAchado | null> {
+  if (!telefone) return null;
+  const variantes = phoneLookupVariants(telefone);
+  if (variantes.length === 0) return null;
+  const { data: contatos } = await admin
+    .from("contacts")
+    .select("id")
+    .eq("organization_id", orgId)
+    .in("phone_number", variantes)
+    .limit(5);
+  const ids = ((contatos as Array<{ id: string }> | null) ?? []).map((c) => c.id);
+  if (ids.length === 0) return null;
+  const { data: negocios } = await admin
+    .from("crm_leads")
+    .select(COLUNAS_DO_NEGOCIO)
+    .eq("organization_id", orgId)
+    .in("contact_id", ids)
+    .eq("status", "open")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  return (negocios as NegocioAchado[] | null)?.[0] ?? null;
+}
+
+/**
+ * Grava a ligação do evento no negócio (`voice_calls` provider 3c + linha do
+ * tempo). Idempotente por `3c:<id>`. Nunca lança: falha vira log e "falhou",
+ * para não derrubar etapa e tarefa.
+ */
+export async function gravarALigacaoDoEvento(
+  admin: SupabaseClient,
+  orgId: string,
+  lido: NonNullable<ReturnType<typeof lerEventoDoTresC>>,
+  categoria: CategoriaDaTabulacao,
+  negocio: Pick<NegocioAchado, "id" | "contact_id">,
+  origem: "webhook" | "backfill",
+  requestId: string,
+): Promise<"gravada" | "ja_existia" | "falhou" | "sem_telefone"> {
+  if (!lido.chamadaId) return "falhou";
+  try {
+    // Negócio achado pelo identificador num evento sem telefone: usa o do contato
+    // (voice_calls.peer_phone é NOT NULL). Sem nenhum, não grava e diz por quê.
+    let telefone = lido.telefone;
+    if (!telefone && negocio.contact_id) {
+      const { data } = await admin
+        .from("contacts")
+        .select("phone_number")
+        .eq("organization_id", orgId)
+        .eq("id", negocio.contact_id)
+        .maybeSingle();
+      telefone = (data as { phone_number?: string | null } | null)?.phone_number ?? null;
+    }
+    if (!telefone) return "sem_telefone";
+    return await gravarLigacaoDo3C(admin, {
+      organizationId: orgId,
+      chamadaId: lido.chamadaId,
+      leadId: negocio.id,
+      contactId: negocio.contact_id,
+      usuarioId: null,
+      telefone,
+      agente: lido.agente,
+      campanha: lido.campanha,
+      tabulacao: lido.qualificacao.nome,
+      causa: lido.causaDoDesligamento,
+      atendida: ligacaoAtendida(categoria, lido.falouS),
+      falouS: lido.falouS,
+      ligouEm: lido.ligouEm,
+      gravada: lido.gravada,
+      origem,
+    });
+  } catch (err) {
+    logger.error("[webhooks.in.3c] ligação não gravada no negócio", {
+      organizationId: orgId,
+      requestId,
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+    return "falhou";
+  }
 }
 
 /**
@@ -241,8 +349,16 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
     return { status: 200, desfecho: "formato_nao_reconhecido" };
   }
 
-  // Campanha fora do filtro da fonte: só log, sem buscar negócio (nem por telefone).
+  // Campanha fora do filtro da fonte: só log, sem buscar negócio — salvo a
+  // regra de registro da fonte (fork 8004), que só GRAVA a ligação no negócio
+  // aberto do contato, sem mover etapa nem criar tarefa.
   if (!campanhaPermitida(lido, fonte.campanhas ?? null)) {
+    if (lido.evento !== EVENTO_CONECTOU && lido.chamadaId && registrarForaDoFiltro(lido, fonte.registrarLigacoes)) {
+      const negocio = await acharNegocioEmQualquerFunil(admin, orgId, lido.telefone);
+      if (negocio) {
+        await gravarALigacaoDoEvento(admin, orgId, lido, categoriaDaTabulacao(lido), negocio, "webhook", requestId);
+      }
+    }
     await admin.from("webhook_events_log").insert({
       organization_id: orgId,
       provider: "generic",
@@ -361,6 +477,12 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
 
     // ── 3. Não achou: fila de "Leads recebidos", nunca lead novo ───────────
     if (!negocio || !pipelineId) {
+      // Fork 8004: o contato pode ter negócio ABERTO em outro funil (medido em
+      // 18/12: número da Macro com negócio só em "Altus América"). Ali a ligação
+      // fica REGISTRADA, sem mover etapa nem criar tarefa — isso continua sendo
+      // só do funil da fonte.
+      const outro = await acharNegocioEmQualquerFunil(admin, orgId, lido.telefone);
+      if (outro) await gravarALigacaoDoEvento(admin, orgId, lido, categoria, outro, "webhook", requestId);
       await registrarCaptacao(admin, {
         organizationId: orgId,
         webhookSourceId: fonte.id,
@@ -397,6 +519,14 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
       return { status: 200, desfecho: "lead_nao_encontrado", categoria };
     }
 
+    // ── 3b. A ligação no negócio (fork 8004) ────────────────────────────────
+    // Antes, o evento movia etapa e criava tarefa, mas a ligação em si não
+    // ficava no negócio: só a que conectava E era transcrita deixava rastro.
+    // Agora toda ligação encerrada vira `voice_calls` (provider 3c) + atividade
+    // na linha do tempo. Idempotente por `3c:<id>`; falha aqui nunca derruba
+    // etapa e tarefa.
+    const ligacaoGravada = await gravarALigacaoDoEvento(admin, orgId, lido, categoria, negocio, "webhook", requestId);
+
     // ── 4. Etapa ───────────────────────────────────────────────────────────
     const ctx: HandlerCtx = {
       organization_id: orgId,
@@ -405,7 +535,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
     };
     const etapas = await etapasDoFunil(admin, orgId, pipelineId);
     const atual = etapas.find((s) => s.id === negocio.stage_id) ?? null;
-    const nomeAlvo = ETAPA_DA_CATEGORIA[categoria];
+    const nomeAlvo = etapaDaCategoria(categoria, fonte.etapas);
     const alvo = nomeAlvo
       ? (etapas.find((s) => normalizarRotulo(s.name) === normalizarRotulo(nomeAlvo)) ?? null)
       : null;
@@ -420,7 +550,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
           await moveLeadHandler(admin, ctx, negocio.id, {
             to_stage_id: alvo.id,
             reason: `3C: ${lido.qualificacao.nome ?? categoria}`,
-            ...(alvo.is_lost ? { lost_reason: MOTIVO_DA_PERDA_DO_TRES_C } : {}),
+            ...(alvo.is_lost ? { lost_reason: motivoDaPerdaDoTresC(categoria, await settingsDoFunil(admin, orgId, pipelineId)) } : {}),
           });
           movido = true;
         } catch (err) {
@@ -488,6 +618,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
         movido,
         tarefa_id: tarefaId,
         transcricao_pedida: transcricaoPedida,
+        ligacao_gravada: ligacaoGravada,
         erro: erro ?? null,
       },
     });
@@ -499,6 +630,7 @@ export async function tratarEventoDoTresC(e: EntradaDoTresC): Promise<ResultadoD
       etapa: { de: atual?.name ?? null, para: movido ? (alvo?.name ?? null) : (atual?.name ?? null), movido },
       tarefaId,
       transcricaoPedida,
+      ligacaoGravada,
     };
   } catch (err) {
     const mensagem = err instanceof Error ? err.message : String(err);

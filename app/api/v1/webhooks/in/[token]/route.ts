@@ -42,7 +42,7 @@ import {
   type RdStationMapped,
 } from "@/lib/webhooks/rdstation";
 import { isElementorPayload, mapElementorPayload, type ElementorMapped } from "@/lib/webhooks/elementor";
-import { campanhasDoFieldMap, fonteDoTresC } from "@/lib/webhooks/tres-c";
+import { campanhasDoFieldMap, etapasDoFieldMap, fonteDoTresC, regraDeRegistroDoFieldMap } from "@/lib/webhooks/tres-c";
 import { tratarEventoDoTresC } from "@/lib/webhooks/tres-c-evento";
 import {
   buscarLeadNoKommo,
@@ -295,6 +295,8 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
         name: (source.name as string | null) ?? null,
         default_pipeline_id: (source.default_pipeline_id as string | null) ?? null,
         campanhas: campanhasDoFieldMap(source.field_map),
+        etapas: etapasDoFieldMap(source.field_map),
+        registrarLigacoes: regraDeRegistroDoFieldMap(source.field_map),
       },
       payload,
       rawBody,

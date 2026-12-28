@@ -306,7 +306,7 @@ select
   ) as mensagem_presa,
   exists (
     select 1 from voice_calls
-     where status in ('starting', 'ringing')
+     where (status in ('starting', 'ringing') or (provider = 'api4com' and status = 'connected'))
        and created_at < now() - interval '3 minutes'
   ) as ligacao_presa,
   exists (

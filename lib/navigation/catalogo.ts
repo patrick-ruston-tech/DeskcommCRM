@@ -1409,6 +1409,16 @@ export const NAV_CATALOG = [
     minRole: "admin",
   },
   {
+    // Fork 8004: a conta API4COM e o ramal de cada usuário (botão Ligar).
+    href: "/app/settings/telefonia",
+    label: "Telefonia (API4COM)",
+    description: "Conta API4COM e ramal de cada vendedor para o botão Ligar.",
+    icon: "Phone",
+    group: "organizacao",
+    section: "Dados e acesso",
+    minRole: "manager",
+  },
+  {
     href: "/app/settings/voip-trunk",
     label: "Trunk SIP",
     description: "Credenciais do provedor SIP para chamadas de voz por IA.",

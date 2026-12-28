@@ -964,6 +964,11 @@ const HOSTS_DECLARADOS: Record<string, EntradaDeHost> = {
       "sufixo do JID do WhatsApp. Aparece em `lib/waha/resolve-contact-whatsapp-id.ts` desde antes desta régua existir, num `endsWith` que distingue `@lid`, `@c.us` e `@s.whatsapp.net` — é o protocolo do WhatsApp falando, não endereço que o produto chama nem palavra de interface. Trocar pela marca do revendedor faz o CRM deixar de reconhecer o identificador que o próprio WhatsApp manda.",
   },
   // ── destino de chamada: o código fala com eles, sempre foi assim ──────────
+  "api.api4com.com": {
+    categoria: "FORNECEDOR",
+    motivo:
+      "endpoint padrão da API da API4COM (telefonia do botão Ligar, `lib/telefonia/api4com.ts`): é para onde vão o POST /calls e a leitura do CDR, e `baseValida` (`lib/telefonia/conta.ts`) só aceita hosts *.api4com.com para o token da organização nunca sair para outro lugar. Trocar pelo domínio do revendedor faria as ligações não chegarem a lugar nenhum.",
+  },
   "api.openai.com": {
     categoria: "FORNECEDOR",
     motivo:

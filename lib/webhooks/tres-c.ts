@@ -19,6 +19,7 @@
  * `call` + `mailing`, ou o nome do evento), nunca um campo solto.
  */
 import { normalizePhoneBR } from "@/lib/channels/phone-variants";
+import { motivoDePerdaSemInteresse } from "@/lib/lgpd/sem-interesse";
 
 export const EVENTO_CONECTOU = "call-was-connected";
 export const EVENTO_HISTORICO = "call-history-was-created";
@@ -176,6 +177,13 @@ export interface EventoLidoDoTresC {
   gravacao: string | null;
   /** `recorded` do 3C: `false` = a ligação não foi gravada (configuração da empresa). */
   gravada: boolean | null;
+  /**
+   * Segundos de conversa (`speaking_time`, ou `speaking_with_agent_time`). É o
+   * que a ligação gravada no negócio mostra como duração (fork 8004).
+   */
+  falouS: number | null;
+  /** Quando a ligação começou (`call_date`, ISO). */
+  ligouEm: string | null;
 }
 
 /**
@@ -240,8 +248,22 @@ export function lerEventoDoTresC(payload: unknown): EventoLidoDoTresC | null {
       base.return_date,
     ),
     gravacao: urlDaGravacao(base),
-    gravada: typeof base.recorded === "boolean" ? base.recorded : null,
+    gravada:
+      typeof base.recorded === "boolean"
+        ? base.recorded
+        : base.recorded === "true"
+          ? true
+          : base.recorded === "false"
+            ? false
+            : null,
+    falouS: segundos(base.speaking_time ?? base.speaking_with_agent_time),
+    ligouEm: primeiro(base.call_date, base.created_at),
   };
+}
+
+function segundos(v: unknown): number | null {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
 function urlDaGravacao(base: Obj): string | null {
@@ -301,6 +323,85 @@ export const ETAPA_DA_CATEGORIA: Record<CategoriaDaTabulacao, string | null> = {
   nao_mapeada: null,
 };
 
+/**
+ * O mapa de etapas da FONTE (`field_map.etapas`, `{ categoria: nome da etapa }`)
+ * sobrepõe `ETAPA_DA_CATEGORIA` categoria a categoria. Existe porque os nomes
+ * padrão espelham o funil do CV, e o funil de cada organização tem os seus:
+ * na Macro, "1ª a 5ª Tentativa" não existe (é "Em contato"), e 48 ligações de
+ * 18/12 caíram em erro por isso. `null` explícito = não move nessa categoria.
+ */
+export function etapasDoFieldMap(fieldMap: unknown): Partial<Record<CategoriaDaTabulacao, string | null>> | null {
+  const mapa = obj(fieldMap)?.etapas;
+  const m = obj(mapa);
+  if (!m) return null;
+  const out: Partial<Record<CategoriaDaTabulacao, string | null>> = {};
+  for (const cat of Object.keys(ETAPA_DA_CATEGORIA) as CategoriaDaTabulacao[]) {
+    if (!(cat in m)) continue;
+    const v = m[cat];
+    out[cat] = v === null ? null : texto(v);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * LIGAÇÃO FORA DO FILTRO QUE AINDA ASSIM É DESTA ORGANIZAÇÃO (fork 8004).
+ *
+ * O webhook do 3C é da EMPRESA do 3C inteira (vários clientes), por isso o
+ * filtro de campanha. Mas a SDR desta organização também disca pela campanha
+ * "MANUAL", que é de todo mundo. `field_map.registrar_ligacoes` diz quais
+ * dessas ligações ficam REGISTRADAS no negócio (só registro: não move etapa,
+ * não cria tarefa): campanha na lista E agente na lista. Lista ausente = não
+ * restringe por ela; as duas ausentes = nada é registrado.
+ */
+export interface RegraDeRegistro {
+  campanhas: string[] | null;
+  agentes: string[] | null;
+}
+export function regraDeRegistroDoFieldMap(fieldMap: unknown): RegraDeRegistro | null {
+  const r = obj(obj(fieldMap)?.registrar_ligacoes);
+  if (!r) return null;
+  const lista = (v: unknown) => {
+    if (!Array.isArray(v)) return null;
+    const l = v.map((x) => texto(x)).filter((x): x is string => !!x);
+    return l.length > 0 ? l : null;
+  };
+  const regra = { campanhas: lista(r.campanhas), agentes: lista(r.agentes) };
+  // A lista de agentes é OBRIGATÓRIA: campanha como "MANUAL" é comum a todos os
+  // clientes da conta 3C, e sem o agente uma ligação de outro cliente para um
+  // número que exista aqui entraria nesta organização.
+  return regra.agentes ? regra : null;
+}
+export function registrarForaDoFiltro(
+  lido: Pick<EventoLidoDoTresC, "campanha" | "campanhaId" | "agente">,
+  regra: RegraDeRegistro | null | undefined,
+): boolean {
+  if (!regra || !regra.agentes) return false;
+  const tem = (lista: string[] | null, valores: (string | null)[]) =>
+    !lista || valores.some((v) => !!v && lista.some((x) => normalizarRotulo(x) === normalizarRotulo(v)));
+  return tem(regra.campanhas, [lido.campanhaId, lido.campanha]) && tem(regra.agentes, [lido.agente]);
+}
+
+/** A etapa de destino da categoria: a da fonte, se ela definiu; senão o padrão. */
+export function etapaDaCategoria(
+  categoria: CategoriaDaTabulacao,
+  daFonte: Partial<Record<CategoriaDaTabulacao, string | null>> | null | undefined,
+): string | null {
+  if (daFonte && categoria in daFonte) return daFonte[categoria] ?? null;
+  return ETAPA_DA_CATEGORIA[categoria];
+}
+
+/**
+ * A ligação conta como ATENDIDA no negócio? Pela tabulação, quando ela diz que
+ * conectou; sem tabulação (ligação manual do 3C quase sempre vem sem), por
+ * 20 s ou mais de conversa — caixa postal e "alô?" ficam abaixo disso.
+ */
+export const FALA_MINIMA_DE_ATENDIDA_S = 20;
+export function ligacaoAtendida(categoria: CategoriaDaTabulacao, falouS: number | null): boolean {
+  if (CONECTOU[categoria]) return true;
+  if (categoria === "nao_atendeu" || categoria === "numero_invalido") return false;
+  return (falouS ?? 0) >= FALA_MINIMA_DE_ATENDIDA_S;
+}
+
 export function normalizarRotulo(t: string): string {
   return t
     .normalize("NFD")
@@ -318,6 +419,10 @@ export function normalizarRotulo(t: string): string {
  * CONFIRMAR no 3C.
  */
 const REGRAS: ReadonlyArray<readonly [RegExp, CategoriaDaTabulacao]> = [
+  // "Não qualificada" (tabulação de sistema do 3C, id -2) NÃO é "conectou, BANT
+  // incompleto": sem esta regra o "qualificad" do em_atendimento a pegava e
+  // criava a tarefa "Completar o BANT". Fica só registro.
+  [/nao qualificad|desqualificad/, "nao_mapeada"],
   [/^(ni)$|numero (invalido|errado|inexistente|nao existe)|nao existe|telefone (invalido|errado)|engano/, "numero_invalido"],
   [/^(va)$|visita|agend\w* (visita|plantao|loja)/, "visita_agendada"],
   [/^(si)$|sem interesse|nao tem interesse|desinteress|nao quer|ja comprou|tirar da lista|remover da lista|nao ligar/, "sem_interesse"],
@@ -456,3 +561,12 @@ export function tarefaDaCategoria(
 
 /** O motivo de perda gravado no `sem_interesse` (vocabulário canônico do funil). */
 export const MOTIVO_DA_PERDA_DO_TRES_C = "other";
+
+/**
+ * O motivo de perda de uma categoria: no `sem_interesse`, o rótulo de "sem
+ * interesse" do próprio funil (o mesmo helper do fluxo LGPD); sem esse rótulo,
+ * ou nas demais categorias, o canônico "other".
+ */
+export function motivoDaPerdaDoTresC(categoria: CategoriaDaTabulacao, settingsDoFunil: unknown): string {
+  return categoria === "sem_interesse" ? motivoDePerdaSemInteresse(settingsDoFunil) : MOTIVO_DA_PERDA_DO_TRES_C;
+}

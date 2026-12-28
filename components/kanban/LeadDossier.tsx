@@ -18,6 +18,7 @@ import { podeEditarDiagnostico } from "@/lib/contacts/diagnostico-do-contato";
 import { NiveisDaOrigem } from "@/components/contacts/NiveisDaOrigem";
 import { origemDoContato } from "@/lib/leads/origem-do-contato";
 import { AtalhosDoNegocio } from "./AtalhosDoCard";
+import { BotaoLigar } from "@/components/telefonia/BotaoLigar";
 import { ConversaNoDossie } from "./ConversaNoDossie";
 import { ConversasDosNumeros } from "./ConversasDosNumeros";
 import { LeadFieldsForm, type ControleDosCamposDoNegocio } from "./LeadFieldsForm";
@@ -385,7 +386,11 @@ export function LeadDossier({
      telefone e colar no softphone. Sem atalho configurado, nada é
      desenhado — nem separador, nem faixa vazia. */
   const atalhosDoNegocio = (
-    <AtalhosDoNegocio atalhos={atalhosDoCard} lead={lead} contactId={lead.contact_id} />
+    <>
+      {/* Botão Ligar pela API4COM (fork 8004): some sozinho sem conta/ramal. */}
+      {lead.contact_id && <BotaoLigar leadId={lead.id} />}
+      <AtalhosDoNegocio atalhos={atalhosDoCard} lead={lead} contactId={lead.contact_id} />
+    </>
   );
 
   /* #4191, item 1 do mantenedor: a ROTA (`POST`/`DELETE …/classificacao-comercial`)
