@@ -372,6 +372,14 @@ export const actionConfigSchema = z.discriminatedUnion('mode', [
      * (`lib/channels/meta/variaveis-do-fluxo.ts`). Ausente = modelo sem variável.
      */
     template_values: variaveisDoModeloSchema.optional(),
+    /**
+     * Modelo de UTILIDADE de reserva: quando o WhatsApp recusa a entrega do
+     * modelo acima pelo limite de marketing por pessoa (131049), este sai UMA
+     * vez no lugar dele (`lib/followup/reenvio-do-oficial.ts`). Opcional.
+     */
+    fallback_template_id: z.string().uuid().optional(),
+    /** As variáveis do modelo de reserva, com as mesmas origens do mapa acima. */
+    fallback_template_values: variaveisDoModeloSchema.optional(),
   }),
 ]);
 

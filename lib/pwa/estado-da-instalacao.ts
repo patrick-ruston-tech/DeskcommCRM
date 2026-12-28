@@ -43,11 +43,15 @@ const EMBUTIDO = /\b(Instagram|FBAN|FBAV|Line)\b|\/(FBIOS|FB_IAB)|; wv\)/;
 // 16.4, pelo Compartilhar deles, que não fica na "barra do Safari".
 const OUTRO_NAVEGADOR_DO_IPHONE = /\b(CriOS|FxiOS|EdgiOS)\//;
 
+/** iPhone, iPod ou iPad — o iPad com iPadOS se apresenta como Mac; o toque é o que o entrega. */
+export function ehAparelhoDaApple(a: Pick<AmbienteDoAparelho, "ua" | "plataforma" | "toques">): boolean {
+  return /iPhone|iPad|iPod/.test(a.ua) || (a.plataforma === "MacIntel" && a.toques > 1);
+}
+
 export function estadoDoApp(a: AmbienteDoAparelho): EstadoDoApp {
   if (!a.seguro) return "sem-https";
   if (a.standalone) return "instalado";
-  // iPad com iPadOS se apresenta como Mac; o toque é o que o entrega.
-  const iphone = /iPhone|iPad|iPod/.test(a.ua) || (a.plataforma === "MacIntel" && a.toques > 1);
+  const iphone = ehAparelhoDaApple(a);
   const embutido = EMBUTIDO.test(a.ua);
   if (iphone && embutido) return "iphone-embutido";
   // O Chrome em "versão para computador" tira o Android do UA; a dica de

@@ -23,7 +23,7 @@
 import { slotKey } from "@/lib/channels/meta/build-components";
 import { renderTemplateBody } from "@/lib/channels/meta/render-template";
 import { isStatusSendable } from "@/lib/channels/meta/template-binding";
-import { deriveTemplateContract } from "@/lib/channels/meta/template-contract";
+import { deriveTemplateContract, type ParamSlot } from "@/lib/channels/meta/template-contract";
 import {
   slotDeMidiaDoCabecalho,
   variavelPreenchivelPeloFluxo,
@@ -36,6 +36,8 @@ export interface LinhaDeModeloDoCanal {
   status: string;
   parameter_format: string | null;
   components: unknown;
+  /** A categoria da Meta (MARKETING, UTILITY, AUTHENTICATION). Ausente em linha antiga. */
+  category?: string | null;
 }
 
 export interface ModeloAprovadoDoFluxo {
@@ -47,6 +49,14 @@ export interface ModeloAprovadoDoFluxo {
   texto: string;
   /** As variáveis, na ordem do modelo. Vazio = modelo sem variável. */
   variaveis: VariavelDoModelo[];
+  /** A categoria da Meta, quando a linha traz: a reserva do 131049 só aceita UTILITY. */
+  categoria?: string | null;
+  /**
+   * O cabeçalho de mídia, quando o modelo tem: a chave do mapa (`"header:1"`) e
+   * o tipo. Presente, o editor oferece o LINK FIXO do arquivo para este passo;
+   * ausente, o passo manda a mídia salva no modelo ou a de exemplo.
+   */
+  midiaDoCabecalho?: { chave: string; tipo: "image" | "video" | "document" };
 }
 
 export interface VariavelDoModelo {
@@ -58,6 +68,12 @@ export interface VariavelDoModelo {
   antes: string;
   depois: string;
   noCabecalho: boolean;
+}
+
+function midiaDoCabecalhoDe(slots: ReadonlyArray<ParamSlot>): { midiaDoCabecalho?: ModeloAprovadoDoFluxo["midiaDoCabecalho"] } {
+  const slot = slots.find((s) => slotDeMidiaDoCabecalho(s));
+  if (!slot || (slot.expects !== "image" && slot.expects !== "video" && slot.expects !== "document")) return {};
+  return { midiaDoCabecalho: { chave: slotKey(slot.address, slot.key), tipo: slot.expects } };
 }
 
 export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloAprovadoDoFluxo[] {
@@ -87,6 +103,8 @@ export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloApr
         depois: slot.contextAfter,
         noCabecalho: slot.address.kind === "header",
       })),
+      ...(l.category !== undefined ? { categoria: l.category } : {}),
+      ...midiaDoCabecalhoDe(contrato.slots),
     });
   }
   return saida;

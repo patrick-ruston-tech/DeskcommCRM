@@ -71,3 +71,16 @@ describe("modelos que um passo de fluxo consegue mandar sozinho", () => {
     expect(lista).toEqual([]);
   });
 });
+
+describe("o cabeçalho de mídia do modelo, para o editor oferecer o link fixo", () => {
+  it("modelo com imagem no cabeçalho declara a chave e o tipo; sem mídia, nada", () => {
+    const comFoto: LinhaDeModeloDoCanal = {
+      ...linha("f", "APPROVED", "Separei imagens do {{1}}."),
+      components: [{ type: "HEADER", format: "IMAGE" }, { type: "BODY", text: "Separei imagens do {{1}}." }],
+    };
+    const [m, semMidia] = modelosQueOFluxoEnvia([comFoto, linha("a", "APPROVED", "Sai por R$ 169,90.")]);
+    expect(m?.midiaDoCabecalho).toEqual({ chave: "header:1", tipo: "image" });
+    expect(m?.variaveis.map((v) => v.chave)).toEqual(["1"]);
+    expect(semMidia).not.toHaveProperty("midiaDoCabecalho");
+  });
+});

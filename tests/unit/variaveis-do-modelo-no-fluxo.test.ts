@@ -14,6 +14,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  midiaDoCabecalhoParaEnvio,
+  midiaSalvaDoCabecalho,
+  nomeDoArquivoDoLink,
+  renovarLinksDoNossoStorage,
+} from "@/lib/channels/meta/midia-salva-do-cabecalho";
 import type { TemplateContract } from "@/lib/channels/meta/template-contract";
 import {
   midiaDoCabecalhoDoModelo,
@@ -290,5 +296,104 @@ describe("4. a mídia de exemplo do cabeçalho do modelo", () => {
   it("modelo sem cabeçalho de mídia: null", () => {
     expect(midiaDoCabecalhoDoModelo([{ type: "BODY", text: "Olá" }], AGORA)).toBeNull();
     expect(midiaDoCabecalhoDoModelo([{ type: "HEADER", format: "TEXT", text: "Oi" }], AGORA)).toBeNull();
+  });
+});
+
+/**
+ * A MÍDIA REAL do cabeçalho (medido em produção em 21/12/2026): a Meta recusa o
+ * link de exemplo do espelho na entrega (131053). O link fixo do passo vence o
+ * link salvo no modelo, que vence a mídia de exemplo — e o link do nosso storage
+ * é assinado de novo na hora de mandar.
+ *
+ * Sabotagem prevista: voltar `midiaDoCabecalhoDoModelo` no lugar de
+ * `midiaDoCabecalhoParaEnvio` em `resolveModeloAprovado` deixa vermelho o caso
+ * do link salvo em `fluxo-envia-modelo-aprovado.test.ts`; tirar o ramo `fixed` de
+ * `resolverVariaveisDoModelo` deixa vermelho o primeiro caso abaixo.
+ */
+describe("5. valor fixo e a mídia real do cabeçalho", () => {
+  const AGORA = new Date("2026-12-22T12:00:00Z");
+  const EXEMPLO = "https://scontent.whatsapp.net/v/foto.jpg?oh=x&oe=6B4CF65F";
+  const SALVO = "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/book.pdf?token=t";
+  const comImagem = [
+    { type: "HEADER", format: "IMAGE", example: { header_handle: [EXEMPLO] } },
+    { type: "BODY", text: "Separei imagens do {{1}}." },
+  ];
+  const imagem = { address: { kind: "header" as const }, key: "1", expects: "image" as const, contextBefore: "", contextAfter: "" };
+  const documento = { ...imagem, expects: "document" as const };
+
+  it("⭐ valor fixo no corpo: sai igual para todo contato, mesmo sem campo no negócio", () => {
+    const r = resolverVariaveisDoModelo(
+      contrato([corpo("1"), corpo("2")]),
+      { "1": { kind: "contact_first_name" }, "2": { kind: "fixed", value: "Reserva Costa Verde" } },
+      { nomeDoContato: "Camila Souza", camposDoNegocio: {} },
+    );
+    expect(r).toEqual({ ok: true, values: { "1": "Camila", "2": "Reserva Costa Verde" } });
+  });
+
+  it("⭐ link fixo no cabeçalho vence a mídia do modelo", () => {
+    const r = resolverVariaveisDoModelo(
+      contrato([documento]),
+      { "header:1": { kind: "fixed", value: "https://cdn.exemplo/book-tabatinga.pdf" } },
+      DADOS,
+      { link: EXEMPLO },
+    );
+    expect(r).toEqual({ ok: true, values: { "header:1": "https://cdn.exemplo/book-tabatinga.pdf" } });
+  });
+
+  it("link fixo que não é https recusa o passo nomeando o cabeçalho", () => {
+    const r = resolverVariaveisDoModelo(contrato([documento]), { "header:1": { kind: "fixed", value: "ftp://x/y.pdf" } }, DADOS, { link: EXEMPLO });
+    expect(r).toEqual({ ok: false, problemas: ["{{1}} do cabeçalho tem um link fixo que não é https"] });
+  });
+
+  it("o grafo aceita a origem fixa e recusa valor vazio", () => {
+    const base = { mode: "template", template_id: "22222222-2222-4222-8222-222222222222" };
+    expect(actionConfigSchema.safeParse({ ...base, template_values: { "1": { kind: "fixed", value: "Altus América" } } }).success).toBe(true);
+    expect(actionConfigSchema.safeParse({ ...base, template_values: { "1": { kind: "fixed", value: "  " } } }).success).toBe(false);
+    expect(actionConfigSchema.safeParse({ ...base, fallback_template_id: "33333333-3333-4333-8333-333333333333", fallback_template_values: { "header:1": { kind: "fixed", value: "https://cdn.exemplo/a.pdf" } } }).success).toBe(true);
+  });
+
+  it("⭐ link salvo no modelo vence a mídia de exemplo; sem salvo, vale o exemplo; sem cabeçalho de mídia, null", () => {
+    expect(midiaDoCabecalhoParaEnvio(comImagem, { "header:1": SALVO }, AGORA)).toEqual({ link: SALVO });
+    expect(midiaDoCabecalhoParaEnvio(comImagem, {}, AGORA)).toEqual({ link: EXEMPLO });
+    expect(midiaDoCabecalhoParaEnvio(comImagem, null, AGORA)).toEqual({ link: EXEMPLO });
+    expect(midiaDoCabecalhoParaEnvio([{ type: "BODY", text: "Olá" }], { "header:1": SALVO }, AGORA)).toBeNull();
+  });
+
+  it("link salvo que não é https é ignorado (vale o exemplo)", () => {
+    expect(midiaSalvaDoCabecalho({ "header:1": "http://x/y.jpg" })).toBeNull();
+    expect(midiaSalvaDoCabecalho({ "header:1": "4::aW1hZ2U=" })).toBeNull();
+    expect(midiaSalvaDoCabecalho(["https://x/y.jpg"])).toBeNull();
+  });
+
+  it("o nome do documento: o download= do nosso link, senão o trecho final com extensão, senão nada", () => {
+    expect(nomeDoArquivoDoLink("https://x.supabase.co/storage/v1/object/sign/whatsapp-media/o/templates/ab12.pdf?token=t&download=Book%20Reserva%20Costa%20Verde.pdf")).toBe("Book Reserva Costa Verde.pdf");
+    expect(nomeDoArquivoDoLink("https://cdn.exemplo/materiais/Panfleto%20Altus.pdf")).toBe("Panfleto Altus.pdf");
+    expect(nomeDoArquivoDoLink("https://drive.google.com/uc?export=download&id=1UCALi")).toBeNull();
+    expect(nomeDoArquivoDoLink("não é link")).toBeNull();
+  });
+
+  it("⭐ link do nosso storage é assinado de novo antes de sair; link de fora passa intocado", async () => {
+    const assinar = vi.fn(async (caminho: string, download?: string) => `https://novo/${caminho}${download ? "?download=" + download : ""}`);
+    const valores = await renovarLinksDoNossoStorage(
+      contrato([documento, corpo("1")]),
+      { "header:1": SALVO + "&download=Book.pdf", "1": "Camila" },
+      assinar,
+      "org",
+    );
+    expect(assinar).toHaveBeenCalledWith("org/templates/book.pdf", "Book.pdf");
+    expect(valores).toEqual({ "header:1": "https://novo/org/templates/book.pdf?download=Book.pdf", "1": "Camila" });
+
+    const fora = await renovarLinksDoNossoStorage(contrato([documento]), { "header:1": "https://cdn.exemplo/a.pdf" }, assinar, "org");
+    expect(fora).toEqual({ "header:1": "https://cdn.exemplo/a.pdf" });
+    expect(assinar).toHaveBeenCalledTimes(1);
+  });
+
+  it("assinatura que falha (ou lança) deixa o link como está (a plataforma dirá o motivo)", async () => {
+    const valores = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => null, "org");
+    expect(valores).toEqual({ "header:1": SALVO });
+    const lancou = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => {
+      throw new Error("sem service role");
+    }, "org");
+    expect(lancou).toEqual({ "header:1": SALVO });
   });
 });
