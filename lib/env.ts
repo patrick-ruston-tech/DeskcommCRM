@@ -155,13 +155,15 @@ const schema = z.object({
    */
   WEBHOOK_LOG_BODY_RETENTION_DAYS: diasDeRetencao("WEBHOOK_LOG_BODY_RETENTION_DAYS", 7),
   /**
-   * Prazo do corpo SÓ das ligações do 3C (`event_type =
-   * '3c.call-history-was-created'`), à parte do prazo geral acima. Fork
-   * Ruston, 12/12/2026: o painel comercial lê as ligações deste arquivo, e com
-   * 7 dias o histórico sumia em uma semana. Medido: ~8 MB/dia de corpo nos dias
-   * de discagem. Os demais provedores e os outros eventos do 3C (como
-   * `3c.campanha_fora_do_filtro`) seguem o prazo geral. Igual ao horizonte da
-   * linha (abaixo), o corpo vive enquanto a linha viver.
+   * Prazo do corpo de TODO evento do 3C (`event_type like '3c.%'`), à parte do
+   * prazo geral acima. Fork Ruston: nasceu em 12/12/2026 só para as ligações
+   * (`3c.call-history-was-created`, que o painel comercial lê deste arquivo) e
+   * em 18/12/2026 passou a cobrir todos os eventos do 3C, inclusive
+   * `3c.campanha_fora_do_filtro` (campanha MANUAL) e
+   * `3c.formato_nao_reconhecido`. O nome ficou por compatibilidade. Medido:
+   * ~8 MB/dia de corpo de ligações nos dias de discagem, mais ~0,5× isso nos
+   * fora do filtro. Os demais provedores seguem o prazo geral. Igual ao
+   * horizonte da linha (abaixo), o corpo vive enquanto a linha viver.
    */
   WEBHOOK_LOG_BODY_RETENTION_DAYS_LIGACOES_3C: diasDeRetencao(
     "WEBHOOK_LOG_BODY_RETENTION_DAYS_LIGACOES_3C",

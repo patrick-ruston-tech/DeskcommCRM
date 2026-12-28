@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { nomeDoArquivoDoLink } from "@/lib/channels/meta/build-components";
 import { sendTemplate } from "@/lib/channels/meta/send-template";
 import type { TemplateBinding } from "@/lib/channels/meta/template-binding";
 
@@ -267,5 +268,104 @@ describe("sendTemplate", () => {
       template: Record<string, unknown>;
     };
     expect(corpo.template).not.toHaveProperty("components");
+  });
+});
+
+/**
+ * A MÍDIA REAL do cabeçalho (21/12/2026): link do nosso storage é assinado de
+ * novo na hora de mandar, e o documento leva `filename` quando o link o traz —
+ * sem ele o celular mostrava um arquivo genérico, sem nome.
+ */
+describe("sendTemplate — cabeçalho de documento", () => {
+  const DOC_CURRENT = {
+    name: "confirmacao",
+    language: "pt_BR",
+    contractHash: "h",
+    status: "APPROVED",
+    parameter_format: "POSITIONAL",
+    components: [
+      { type: "HEADER", format: "DOCUMENT" },
+      { type: "BODY", text: "Oi, {{1}}! Segue o material." },
+    ],
+  } as never;
+
+  it("⭐ link do nosso storage sai assinado de novo, com o nome do arquivo", async () => {
+    const spy = stubFetch({ messages: [{ id: "wamid.D" }] });
+    const assinar = vi.fn(async (caminho: string, download?: string) => `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=novo&download=${encodeURIComponent(download ?? "")}`);
+    await sendTemplate({
+      ...BASE,
+      organizationId: "org",
+      assinar,
+      binding: {
+        name: "confirmacao",
+        language: "pt_BR",
+        contractHash: "h",
+        values: {
+          "header:1": "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=velho&download=Book%20Tabatinga.pdf",
+          "1": "Camila",
+        },
+      },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).toHaveBeenCalledWith("org/templates/ab12.pdf", "Book Tabatinga.pdf");
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: unknown[] } };
+    expect(corpo.template.components[0]).toEqual({
+      type: "header",
+      parameters: [{
+        type: "document",
+        document: {
+          link: "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/ab12.pdf?token=novo&download=Book%20Tabatinga.pdf",
+          filename: "Book Tabatinga.pdf",
+        },
+      }],
+    });
+  });
+
+  it("link de fora passa intocado; sem nome no link, sem filename (como sempre foi)", async () => {
+    const spy = stubFetch({ messages: [{ id: "wamid.E" }] });
+    const assinar = vi.fn(async () => "https://nunca");
+    await sendTemplate({
+      ...BASE,
+      assinar,
+      binding: { name: "confirmacao", language: "pt_BR", contractHash: "h", values: { "header:1": "https://drive.google.com/uc?export=download&id=abc", "1": "Paulo" } },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).not.toHaveBeenCalled();
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: unknown[] } };
+    expect(corpo.template.components[0]).toEqual({
+      type: "header",
+      parameters: [{ type: "document", document: { link: "https://drive.google.com/uc?export=download&id=abc" } }],
+    });
+  });
+
+  it.each([
+    ["de OUTRA organização", "outra-org", "org/templates/ab12.pdf"],
+    ["sem organização conhecida", undefined, "org/templates/ab12.pdf"],
+    ["da CONVERSA (mídia recebida do cliente), mesmo da própria org", "org", "org/0b6f1c2e/msg-9.pdf"],
+  ])("⭐ link do nosso storage %s NÃO é assinado de novo (a service role não reabre arquivo alheio)", async (_rotulo, organizationId, caminho) => {
+    const spy = stubFetch({ messages: [{ id: "wamid.F" }] });
+    const assinar = vi.fn(async () => "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/reaberto.pdf?token=novo");
+    const velho = `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=velho`;
+    await sendTemplate({
+      ...BASE,
+      ...(organizationId ? { organizationId } : {}),
+      assinar,
+      binding: { name: "confirmacao", language: "pt_BR", contractHash: "h", values: { "header:1": velho, "1": "Ana" } },
+      current: DOC_CURRENT,
+    });
+    expect(assinar).not.toHaveBeenCalled();
+    const corpo = JSON.parse(spy.mock.calls[0]![1].body as string) as { template: { components: Array<{ parameters: Array<{ document: { link: string } }> }> } };
+    expect(corpo.template.components[0]!.parameters[0]!.document.link).toBe(velho);
+  });
+});
+
+describe("nomeDoArquivoDoLink — o nome que o cliente vê no documento", () => {
+  it.each([
+    ["download= do link assinado", "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/followups/1449d665-b6b6-4bc8-adb9-e4b774b7dc8b.pdf?token=t&download=Book%20Tabatinga.pdf", "Book Tabatinga.pdf"],
+    ["caminho com nome de verdade", "https://cdn.exemplo/materiais/Panfleto%20Altus.pdf", "Panfleto Altus.pdf"],
+    ["o {uuid}.ext do upload, sem download=: sem filename", "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/3f9c2e1a-1b2c-4d5e-8f90-abcdef123456.pdf?token=t", null],
+    ["link do Drive, sem extensão", "https://drive.google.com/uc?export=download&id=abc", null],
+  ])("%s", (_rotulo, link, esperado) => {
+    expect(nomeDoArquivoDoLink(link)).toBe(esperado);
   });
 });

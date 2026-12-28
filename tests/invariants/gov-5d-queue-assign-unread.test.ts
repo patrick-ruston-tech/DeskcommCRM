@@ -6,10 +6,11 @@ import { GOV_AGENT_A, GOV_ORG, GOV_SESSION, seedGov, sql } from "./gov-helpers";
  * G5-03 — fila visível + atribuição via worker (spec 13 §5).
  *
  * Prova no Postgres descartável:
- *  (a) acceptance 3 — o assign via fn_conversation_assign(reason='routing')
- *      deixa `unread_count_for_assignee` CORRETO (=0, fresh), sem carregar valor
- *      STALE de antes da atribuição. Semeamos unread=7 (dono anterior) e provamos
- *      que a atribuição do worker zera — o novo dono não herda contagem alheia.
+ *  (a) acceptance 3, REVISTA em 18/12 (migration 8012) — a atribuição via
+ *      fn_conversation_assign(reason='routing') NÃO marca como lida: o contador
+ *      de não lidas segue o que o cliente mandou sem resposta humana. Antes a
+ *      atribuição zerava, e a conversa chegava lida para quem a recebia — o
+ *      lead se perdia. Só a resposta humana ou o "Marcar como lida" zeram.
  *  (b) acceptance 1 (coerência) — a MEMBRESIA da fila (o predicado que o listing
  *      e o counts.unassigned compartilham: sem dono ∧ status='open') não depende
  *      da ordenação por tempo de espera. Após o assign, a conversa SAI da fila.
@@ -120,16 +121,16 @@ describe("G5-03 — fila: membresia coerente com counts.unassigned (acceptance 1
   });
 });
 
-describe("G5-03 — atribuição via worker zera unread (acceptance 3)", () => {
-  it("antes do assign: unread stale do dono anterior = 7", () => {
+describe("G5-03 — atribuição via worker NÃO marca como lida (8012)", () => {
+  it("antes do assign: 7 não lidas", () => {
     expect(unreadOf(CONV_STALE)).toBe(7);
   });
 
-  it("após fn_conversation_assign(reason='routing'): unread_count_for_assignee = 0 (fresh, sem stale)", () => {
+  it("após fn_conversation_assign(reason='routing'): as 7 continuam não lidas para o novo dono", () => {
     sql(
       `select 1 from public.fn_conversation_assign('${GOV_ORG}', '${CONV_STALE}', '${GOV_AGENT_A}', 'routing', null, false);`,
     );
-    expect(unreadOf(CONV_STALE)).toBe(0);
+    expect(unreadOf(CONV_STALE)).toBe(7);
   });
 
   it("após o assign: conversa SAI da fila (ganhou dono) — coerência fila↔counts", () => {

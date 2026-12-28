@@ -44,16 +44,43 @@ describe("modelos que um passo de fluxo consegue mandar sozinho", () => {
     expect(m?.variaveis[0]?.antes).toContain("Olá");
   });
 
-  it("variável que não é texto (imagem do cabeçalho) fica de fora: o fluxo não tem de onde tirá-la", () => {
+  it("cabeçalho de imagem ENTRA: sai com a mídia do próprio modelo, e não vira variável a escolher", () => {
     const lista = modelosQueOFluxoEnvia([
       {
-        ...linha("e", "APPROVED", "Mirá la foto"),
+        ...linha("e", "APPROVED", "Mirá la foto del {{1}}"),
         components: [
           { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://x/y.jpg"] } },
-          { type: "BODY", text: "Mirá la foto" },
+          { type: "BODY", text: "Mirá la foto del {{1}}" },
+        ],
+      },
+    ]);
+    expect(lista).toHaveLength(1);
+    expect(lista[0]?.variaveis.map((v) => v.chave)).toEqual(["1"]);
+  });
+
+  it("sufixo de link de botão segue de fora: o fluxo não tem de onde tirá-lo", () => {
+    const lista = modelosQueOFluxoEnvia([
+      {
+        ...linha("f", "APPROVED", "Veja o pedido"),
+        components: [
+          { type: "BODY", text: "Veja o pedido" },
+          { type: "BUTTONS", buttons: [{ type: "URL", text: "Abrir", url: "https://loja.exemplo/p/{{1}}" }] },
         ],
       },
     ]);
     expect(lista).toEqual([]);
+  });
+});
+
+describe("o cabeçalho de mídia do modelo, para o editor oferecer o link fixo", () => {
+  it("modelo com imagem no cabeçalho declara a chave e o tipo; sem mídia, nada", () => {
+    const comFoto: LinhaDeModeloDoCanal = {
+      ...linha("f", "APPROVED", "Separei imagens do {{1}}."),
+      components: [{ type: "HEADER", format: "IMAGE" }, { type: "BODY", text: "Separei imagens do {{1}}." }],
+    };
+    const [m, semMidia] = modelosQueOFluxoEnvia([comFoto, linha("a", "APPROVED", "Sai por R$ 169,90.")]);
+    expect(m?.midiaDoCabecalho).toEqual({ chave: "header:1", tipo: "image" });
+    expect(m?.variaveis.map((v) => v.chave)).toEqual(["1"]);
+    expect(semMidia).not.toHaveProperty("midiaDoCabecalho");
   });
 });

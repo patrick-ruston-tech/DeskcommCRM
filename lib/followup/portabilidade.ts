@@ -147,6 +147,9 @@ export function idsCitados(graph: FlowGraph, trigger: TriggerConfig | null): Ids
         break;
       case "action":
         if (node.config.mode === "template") ids.templates.add(node.config.template_id);
+        if (node.config.mode === "template" && node.config.fallback_template_id) {
+          ids.templates.add(node.config.fallback_template_id);
+        }
         if (node.config.mode === "ai_message" && node.config.fallback_template_id) {
           ids.templates.add(node.config.fallback_template_id);
         }
@@ -419,7 +422,7 @@ export function reconciliarComAConta(
         if (node.config.mode === "template") {
           const id = node.config.template_id;
           const r = resolver(id, conta.templates, refs.templates);
-          if (r.tipo === "mantido") return node;
+          let principal = node;
           if (r.tipo === "remapeado") {
             pendencias.push({
               codigo: "modelo_remapeado",
@@ -427,18 +430,31 @@ export function reconciliarComAConta(
               no: noRef(node),
               referencia: refs.templates?.[id],
             });
-            return { ...node, config: { ...node.config, template_id: r.id } };
+            principal = { ...node, config: { ...node.config, template_id: r.id } };
+          } else if (r.tipo !== "mantido") {
+            // O modo `template` exige um id (uuid) — não há "vazio" válido. Fica o
+            // de fora, e a pendência BLOQUEIA: a publicação também recusaria
+            // (`modelo_inexistente`), mas esta tela avisa antes de o fluxo existir.
+            pendencias.push({
+              codigo: "modelo_nao_encontrado",
+              bloqueia: true,
+              no: noRef(node),
+              referencia: refs.templates?.[id],
+            });
           }
-          // O modo `template` exige um id (uuid) — não há "vazio" válido. Fica o
-          // de fora, e a pendência BLOQUEIA: a publicação também recusaria
-          // (`modelo_inexistente`), mas esta tela avisa antes de o fluxo existir.
-          pendencias.push({
-            codigo: "modelo_nao_encontrado",
-            bloqueia: true,
-            no: noRef(node),
-            referencia: refs.templates?.[id],
-          });
-          return node;
+          // O modelo de UTILIDADE de reserva (recusa por limite de marketing) é
+          // opcional como o plano B da IA: remapeia ou sai, nunca bloqueia.
+          const reserva = principal.config.mode === "template" ? principal.config.fallback_template_id : undefined;
+          if (reserva === undefined || principal.config.mode !== "template") return principal;
+          const rr = resolver(reserva, conta.templates, refs.templates);
+          if (rr.tipo === "mantido") return principal;
+          if (rr.tipo === "remapeado") {
+            pendencias.push({ codigo: "modelo_remapeado", bloqueia: false, no: noRef(node), referencia: refs.templates?.[reserva] });
+            return { ...principal, config: { ...principal.config, fallback_template_id: rr.id } };
+          }
+          pendencias.push({ codigo: "modelo_reserva_removido", bloqueia: false, no: noRef(node), referencia: refs.templates?.[reserva] });
+          const { fallback_template_id: _semReserva, fallback_template_values: _semMapa, ...semReserva } = principal.config;
+          return { ...principal, config: semReserva };
         }
         if (node.config.mode === "ai_message" && node.config.fallback_template_id) {
           const id = node.config.fallback_template_id;

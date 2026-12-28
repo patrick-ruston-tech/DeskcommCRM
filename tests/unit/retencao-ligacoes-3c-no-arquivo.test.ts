@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { podarArquivoDeWebhooks } from "@/lib/channels/retencao-do-arquivo";
+import { filtroDoGeral, podarArquivoDeWebhooks } from "@/lib/channels/retencao-do-arquivo";
 
 /**
- * O CORPO DAS LIGAÇÕES DO 3C FICA MAIS TEMPO — e SÓ o delas (fork Ruston,
- * 12/12/2026).
+ * O CORPO DOS EVENTOS DO 3C FICA MAIS TEMPO (fork Ruston).
  *
- * O painel comercial lê as ligações (`3c.call-history-was-created`) do
- * `webhook_events_log`; com o corpo esvaziado em D+7 o histórico sumia em uma
- * semana. O conserto é uma EXCEÇÃO por `event_type` exato, e não o prazo geral:
- * o geral vale para WAHA/Meta e para `3c.campanha_fora_do_filtro` (lead de
- * outro cliente), e a cascata LGPD não limpa este arquivo — só a poda limpa.
+ * 12/12/2026: o painel comercial lê as ligações (`3c.call-history-was-created`)
+ * do `webhook_events_log`; com o corpo esvaziado em D+7 o histórico sumia em
+ * uma semana. Nasceu como EXCEÇÃO por `event_type` exato. A cascata LGPD não
+ * limpa este arquivo — só a poda limpa.
+ *
+ * 18/12/2026 (decisão do Gabriel): a exceção passou a ser por PREFIXO `3c.` —
+ * todo evento do 3C, inclusive `3c.campanha_fora_do_filtro` (campanha MANUAL) e
+ * `3c.formato_nao_reconhecido`, guarda o corpo 90 dias. Os outros provedores
+ * seguem os 7.
  *
  * O dublê aqui é uma tabela em memória que AVALIA os filtros (inclusive o `or`
  * do passo geral), para que o caso reprove se o UPDATE perder o filtro ou se o
@@ -30,12 +33,53 @@ interface Linha {
 
 type Pred = (l: Linha) => boolean;
 
-/** `event_type.is.null,event_type.not.in.("a","b")` — a única forma de `or` que a poda usa. */
+/** Uma condição simples do `or`/`and` do PostgREST, nas formas que a poda usa. */
+function condicao(expr: string): Pred {
+  if (expr === "event_type.is.null") return (l) => l.event_type === null;
+  const notIn = /^event_type\.not\.in\.\((.*)\)$/.exec(expr);
+  if (notIn) {
+    const lista = (notIn[1] ?? "").split(",").map((v) => v.replace(/^"|"$/g, ""));
+    return (l) => l.event_type !== null && !lista.includes(l.event_type);
+  }
+  const notLike = /^event_type\.not\.like\."([^"*]*)\*"$/.exec(expr);
+  if (notLike) {
+    const pre = notLike[1] ?? "";
+    return (l) => l.event_type !== null && !l.event_type.startsWith(pre);
+  }
+  throw new Error(`condição não suportada pelo dublê: ${expr}`);
+}
+
+/** Separa por vírgula no nível de cima (fora de parênteses e aspas). */
+function partes(expr: string): string[] {
+  const out: string[] = [];
+  let nivel = 0;
+  let aspas = false;
+  let atual = "";
+  for (const ch of expr) {
+    if (ch === '"') aspas = !aspas;
+    if (!aspas && ch === "(") nivel++;
+    if (!aspas && ch === ")") nivel--;
+    if (!aspas && nivel === 0 && ch === ",") {
+      out.push(atual);
+      atual = "";
+    } else atual += ch;
+  }
+  out.push(atual);
+  return out;
+}
+
+function termo(expr: string): Pred {
+  const e = /^and\((.*)\)$/.exec(expr);
+  if (e) {
+    const ps = partes(e[1] ?? "").map(termo);
+    return (l) => ps.every((p) => p(l));
+  }
+  return condicao(expr);
+}
+
 function interpretaOr(expr: string): Pred {
-  const m = /^event_type\.is\.null,event_type\.not\.in\.\((.*)\)$/.exec(expr);
-  if (!m) throw new Error(`or não suportado pelo dublê: ${expr}`);
-  const lista = (m[1] ?? "").split(",").map((v) => v.replace(/^"|"$/g, ""));
-  return (l) => l.event_type === null || !lista.includes(l.event_type);
+  const ps = partes(expr).map(termo);
+  return (l) => ps.some((p) => p(l));
 }
 
 function tabela(linhas: Linha[]) {
@@ -60,6 +104,12 @@ function tabela(linhas: Linha[]) {
         delete: () => { op = "delete"; return q; },
         is: (c: keyof Linha) => { preds.push((l) => l[c] === null); return q; },
         eq: (c: keyof Linha, v: unknown) => { preds.push((l) => l[c] === v); return q; },
+        like: (c: keyof Linha, padrao: string) => {
+          if (!/^[^%_]*%$/.test(padrao)) throw new Error(`like não suportado pelo dublê: ${padrao}`);
+          const pre = padrao.slice(0, -1);
+          preds.push((l) => typeof l[c] === "string" && (l[c] as string).startsWith(pre));
+          return q;
+        },
         lt: (c: keyof Linha, v: string) => { preds.push((l) => String(l[c]) < v); return q; },
         lte: (c: keyof Linha, v: string) => { preds.push((l) => String(l[c]) <= v); return q; },
         or: (expr: string) => { preds.push(interpretaOr(expr)); return q; },
@@ -85,12 +135,12 @@ const linha = (id: string, event_type: string | null, dias: number): Linha => ({
 const OPCOES = {
   diasComCorpo: 7,
   diasParaApagar: 365,
-  excecoes: [{ eventType: LIGACAO, diasComCorpo: 90 }],
+  excecoes: [{ prefixo: "3c.", diasComCorpo: 90 }],
 };
 
 const corpoDe = (linhas: Linha[], id: string) => linhas.find((l) => l.id === id)?.raw_body;
 
-describe("a exceção das ligações do 3C", () => {
+describe("a exceção de TODO evento do 3C (prefixo `3c.`)", () => {
   it("(a) ligação do 3C com 10 dias MANTÉM o corpo", async () => {
     const linhas = [linha("lig10", LIGACAO, 10), linha("waha10", "waha.message", 10)];
     await podarArquivoDeWebhooks(tabela(linhas), OPCOES);
@@ -123,10 +173,24 @@ describe("a exceção das ligações do 3C", () => {
     expect(corpoDe(linhas, "meta")).toBeNull();
   });
 
-  it("(d) `3c.campanha_fora_do_filtro` com 10 dias perde — lead de outro cliente não ganha prazo", async () => {
-    const linhas = [linha("fora", "3c.campanha_fora_do_filtro", 10)];
+  it("(d) `3c.campanha_fora_do_filtro` (MANUAL) e `3c.formato_nao_reconhecido` com 10 dias MANTÊM o corpo", async () => {
+    const linhas = [
+      linha("fora", "3c.campanha_fora_do_filtro", 10),
+      linha("formato", "3c.formato_nao_reconhecido", 10),
+      linha("waha", "waha.message", 10),
+    ];
     await podarArquivoDeWebhooks(tabela(linhas), OPCOES);
-    expect(corpoDe(linhas, "fora")).toBeNull();
+    expect(corpoDe(linhas, "fora")).toBe("{corpo}");
+    expect(corpoDe(linhas, "formato")).toBe("{corpo}");
+    expect(corpoDe(linhas, "waha")).toBeNull();
+  });
+
+  it("(d') o prefixo é `3c.` com ponto: `3cx.algo` e `3c` sozinho seguem o geral", async () => {
+    const linhas = [linha("x", "3cx.algo", 10), linha("so", "3c", 10), linha("fora91", "3c.campanha_fora_do_filtro", 91)];
+    await podarArquivoDeWebhooks(tabela(linhas), OPCOES);
+    expect(corpoDe(linhas, "x")).toBeNull();
+    expect(corpoDe(linhas, "so")).toBeNull();
+    expect(corpoDe(linhas, "fora91")).toBeNull();
   });
 
   it("(e) `event_type` nulo com 10 dias perde — o `not in` sozinho deixaria o nulo de fora", async () => {
@@ -162,5 +226,40 @@ describe("a exceção das ligações do 3C", () => {
     const r = await podarArquivoDeWebhooks(tabela(linhas), OPCOES);
     expect(r.apagadas).toBe(2);
     expect(linhas).toHaveLength(0);
+  });
+});
+
+describe("o filtro do passo geral", () => {
+  it("prefixo vira `not.like` entre aspas, com o nulo dentro", () => {
+    expect(filtroDoGeral([{ prefixo: "3c.", diasComCorpo: 90 }])).toBe(
+      'event_type.is.null,event_type.not.like."3c.*"',
+    );
+  });
+
+  it("exato e prefixo juntos vão num `and(...)`", () => {
+    expect(
+      filtroDoGeral([
+        { eventType: LIGACAO, diasComCorpo: 90 },
+        { prefixo: "3c.", diasComCorpo: 90 },
+      ]),
+    ).toBe(`event_type.is.null,and(event_type.not.in.("${LIGACAO}"),event_type.not.like."3c.*")`);
+  });
+
+  it("sem exceção, sem filtro", () => {
+    expect(filtroDoGeral([])).toBeNull();
+  });
+
+  it.each(["", "3c_", "3c%", "3c*", 'a"b', "a\\b"])("recusa prefixo com curinga ou aspas: %j", (p) => {
+    expect(() => filtroDoGeral([{ prefixo: p, diasComCorpo: 90 }])).toThrow(/prefixo de retenção inválido/);
+  });
+
+  it("exato continua funcionando (molde de 12/12)", async () => {
+    const linhas = [linha("lig10", LIGACAO, 10), linha("fora10", "3c.campanha_fora_do_filtro", 10)];
+    await podarArquivoDeWebhooks(tabela(linhas), {
+      ...OPCOES,
+      excecoes: [{ eventType: LIGACAO, diasComCorpo: 90 }],
+    });
+    expect(corpoDe(linhas, "lig10")).toBe("{corpo}");
+    expect(corpoDe(linhas, "fora10")).toBeNull();
   });
 });

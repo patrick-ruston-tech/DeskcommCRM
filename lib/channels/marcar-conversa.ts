@@ -59,66 +59,36 @@ export async function marcarConversaComMensagem(
      * LIDA SÓ COM RESPOSTA HUMANA (18/12). `false` numa SAÍDA que não foi de
      * gente (eco de fala da IA/automação, transmissão): o carimbo segue movendo
      * `last_outbound_at`, a prévia e a espera da Fila, mas o contador de não
-     * lidas volta ao que era. Padrão `true` — o comportamento de sempre.
+     * lidas não é zerado — no mesmo UPDATE do banco (migration 8012). Padrão
+     * `true` — o comportamento de sempre.
      */
     contaComoLeitura?: boolean;
   },
 ): Promise<void> {
   const preservarNaoLidas = args.direction === "outbound" && args.contaComoLeitura === false;
-  // Lido ANTES do carimbo, sem trava: travar a conversa aqui inverteria a ordem
-  // única de locks (contato → conversa, 0681). A devolução abaixo só escreve se
-  // o contador ainda está em 0 (ninguém escreveu depois do carimbo).
-  //
-  // ⚠️ Não é atômico. Janela de milissegundos entre a leitura e a devolução:
-  //   - inbound ANTES do RPC: o RPC o zera junto e a devolução grava o valor
-  //     lido (N, não N+1); se N era 0, a mensagem fica como lida — o
-  //     comportamento de antes desta opção;
-  //   - leitura humana entre o RPC e a devolução: a devolução a desfaz.
-  // O conserto completo é a flag DENTRO de `fn_mark_conversation_message`
-  // (mesmo UPDATE, mesma trava) — exige migration; ficou para depois.
-  let naoLidasAntes = 0;
-  if (preservarNaoLidas) {
-    try {
-      const { data } = await admin
-        .from("conversations")
-        .select("unread_count_for_assignee")
-        .eq("id", args.conversationId)
-        .eq("organization_id", args.organizationId)
-        .maybeSingle();
-      naoLidasAntes = (data as { unread_count_for_assignee?: number } | null)?.unread_count_for_assignee ?? 0;
-    } catch (err) {
-      // Não derruba a ingestão (ver acima): no pior caso a saída zera como antes.
-      logger.warn("[canais] leitura das não lidas antes do carimbo falhou", {
-        canal: args.canal,
-        conversa: args.conversationId,
-        erro: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-  const { error } = await admin.rpc("fn_mark_conversation_message" as never, {
+  const params = {
     p_conv: args.conversationId,
     p_direction: args.direction,
     p_preview: args.preview,
     p_at: args.at,
-  } as never);
-  if (!error) {
-    if (preservarNaoLidas && naoLidasAntes > 0) {
-      const { error: erroDevolucao } = await admin
-        .from("conversations")
-        .update({ unread_count_for_assignee: naoLidasAntes })
-        .eq("id", args.conversationId)
-        .eq("organization_id", args.organizationId)
-        .eq("unread_count_for_assignee", 0);
-      if (erroDevolucao) {
-        logger.warn("[canais] devolver as não lidas depois do carimbo falhou", {
-          canal: args.canal,
-          conversa: args.conversationId,
-          erro: erroDevolucao.message,
-        });
-      }
+  };
+  let error: { message: string; code?: string } | null;
+  if (preservarNaoLidas) {
+    // ATÔMICO (migration 8012): o mesmo carimbo, no mesmo UPDATE e sob a mesma
+    // trava (contato → conversa, 0681), só que a saída não zera o contador.
+    ({ error } = await admin.rpc("fn_mark_conversation_message_leitura" as never, {
+      ...params,
+      p_conta_como_leitura: false,
+    } as never));
+    if (error && funcaoAusente(error)) {
+      // A 8012 ainda não chegou neste banco (o app pode subir antes da
+      // migration). Cai no caminho anterior a ela, que é o que este app fazia.
+      error = await carimboComDevolucao(admin, args, params);
     }
-    return;
+  } else {
+    ({ error } = await admin.rpc("fn_mark_conversation_message" as never, params as never));
   }
+  if (!error) return;
 
   const { error: erroAviso } = await admin.rpc("emit_event" as never, {
     p_event_type: "whatsapp.conversation_mark_failed",
@@ -142,4 +112,56 @@ export async function marcarConversaComMensagem(
       aviso: erroAviso.message,
     });
   }
+}
+
+/** A função do banco ainda não existe (PostgREST não a achou / Postgres não a conhece). */
+function funcaoAusente(error: { code?: string; message?: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883";
+}
+
+/**
+ * O caminho de ANTES da migration 8012, só como reserva para o banco que ainda
+ * não a recebeu: carimba com a função de sempre e devolve o contador lido antes.
+ *
+ * ⚠️ Não é atômico (janela de milissegundos): uma entrada que chegue entre a
+ * leitura e o carimbo some da conta, e uma leitura humana entre o carimbo e a
+ * devolução é desfeita. Por isso é só a reserva — o caminho normal é a 8012.
+ */
+async function carimboComDevolucao(
+  admin: SupabaseClient,
+  args: { organizationId: string; conversationId: string; canal: string },
+  params: Record<string, unknown>,
+): Promise<{ message: string; code?: string } | null> {
+  let naoLidasAntes = 0;
+  try {
+    const { data } = await admin
+      .from("conversations")
+      .select("unread_count_for_assignee")
+      .eq("id", args.conversationId)
+      .eq("organization_id", args.organizationId)
+      .maybeSingle();
+    naoLidasAntes = (data as { unread_count_for_assignee?: number } | null)?.unread_count_for_assignee ?? 0;
+  } catch (err) {
+    logger.warn("[canais] leitura das não lidas antes do carimbo falhou", {
+      canal: args.canal,
+      conversa: args.conversationId,
+      erro: err instanceof Error ? err.message : String(err),
+    });
+  }
+  const { error } = await admin.rpc("fn_mark_conversation_message" as never, params as never);
+  if (error || naoLidasAntes === 0) return error;
+  const { error: erroDevolucao } = await admin
+    .from("conversations")
+    .update({ unread_count_for_assignee: naoLidasAntes })
+    .eq("id", args.conversationId)
+    .eq("organization_id", args.organizationId)
+    .eq("unread_count_for_assignee", 0);
+  if (erroDevolucao) {
+    logger.warn("[canais] devolver as não lidas depois do carimbo falhou", {
+      canal: args.canal,
+      conversa: args.conversationId,
+      erro: erroDevolucao.message,
+    });
+  }
+  return null;
 }

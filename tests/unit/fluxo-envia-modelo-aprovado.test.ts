@@ -57,6 +57,15 @@ vi.mock("@/lib/agent-engine/agent/inbound-turn", async (original) => ({
   ...(await original<typeof import("@/lib/agent-engine/agent/inbound-turn")>()),
   runAgentTurn,
 }));
+// O passo recusado abre TAREFA para a equipe (7444): o módulo de tarefas é
+// carregado na hora pelo worker; aqui ele é o espião.
+const criarTarefaDeAlerta = vi.fn(async (_db: unknown, _pedido: Record<string, unknown>) => ({
+  ok: true as const,
+  tarefa_id: "t-1",
+  assigned_to: null,
+}));
+vi.mock("@/lib/tarefas/tarefa-de-alerta", () => ({ criarTarefaDeAlerta }));
+vi.mock("@/lib/db", () => ({ criarPorta: (pool: unknown) => pool }));
 vi.mock("@/lib/agent-engine/edge/crm/send-ledger", () => ({
   resultadoDoEnvioDoFollowup: vi.fn(async () => ({ kind: "sent" })),
 }));
@@ -110,7 +119,13 @@ interface Cenario {
     /** #4835 — `meta_templates.category`; ausente = coluna nula */
     categoria?: string;
     /** #4835 — HEADER do modelo: TEXT entra no texto; LOCATION, não */
-    cabecalho?: "TEXT" | "LOCATION";
+    cabecalho?: "TEXT" | "LOCATION" | "IMAGE";
+    /** O `example.header_handle` do cabeçalho IMAGE (o link que o espelho guarda). */
+    midia?: string;
+    /** O link que o espelho passa a guardar DEPOIS da renovação (`renovarEspelhoDosModelos`). */
+    midiaRenovada?: string;
+    /** `meta_templates.saved_values["header:1"]` — o link REAL salvo na aba Modelos. */
+    midiaSalva?: string;
     /** #4835 — texto do FOOTER, se houver */
     rodape?: string;
   };
@@ -127,6 +142,7 @@ interface Cenario {
 }
 
 function fakePool(c: Cenario) {
+  let leiturasDoModelo = 0;
   const query = vi.fn(async (sql: string): Promise<{ rows: Array<Record<string, unknown>> }> => {
     if (sql.includes("d.fechada_em::text")) return { rows: [{ ...boundary, status: "open", demanda_fechada_em: null }] };
     // A ordem importa: a definição da conexão e a janela citam outras tabelas no corpo.
@@ -135,6 +151,11 @@ function fakePool(c: Cenario) {
       const componentes: Array<Record<string, unknown>> = [];
       if (c.modelo.cabecalho === "TEXT") componentes.push({ type: "HEADER", format: "TEXT", text: CABECALHO });
       if (c.modelo.cabecalho === "LOCATION") componentes.push({ type: "HEADER", format: "LOCATION" });
+      leiturasDoModelo += 1;
+      const midia = leiturasDoModelo > 1 && c.modelo.midiaRenovada !== undefined ? c.modelo.midiaRenovada : c.modelo.midia;
+      if (c.modelo.cabecalho === "IMAGE") {
+        componentes.push({ type: "HEADER", format: "IMAGE", ...(midia ? { example: { header_handle: [midia] } } : {}) });
+      }
       componentes.push({ type: "BODY", text: c.modelo.texto ?? CORPO });
       if (c.modelo.rodape !== undefined) componentes.push({ type: "FOOTER", text: c.modelo.rodape });
       // #4835 — modelo com botão: o corpo sozinho perderia o que o cliente toca.
@@ -142,7 +163,13 @@ function fakePool(c: Cenario) {
         componentes.push({ type: "BUTTONS", buttons: (c.modelo.botoes ?? []).map((text) => ({ type: "QUICK_REPLY", text })) });
       }
       return {
-        rows: [{ components: componentes, parameter_format: "POSITIONAL", status: c.modelo.status, category: c.modelo.categoria ?? null }],
+        rows: [{
+          components: componentes,
+          parameter_format: "POSITIONAL",
+          status: c.modelo.status,
+          category: c.modelo.categoria ?? null,
+          saved_values: c.modelo.midiaSalva ? { "header:1": c.modelo.midiaSalva } : {},
+        }],
       };
     }
     if (/select name, language from meta_templates/.test(sql)) {
@@ -192,8 +219,9 @@ function fakePool(c: Cenario) {
  * `assinador` é o seam do Storage (#5277): em produção o default assina com a
  * service role; aqui o arquivo vira uma URL previsível, sem tocar em ambiente.
  */
-function deps(assinador?: (caminho: string) => Promise<string | null>) {
+function deps(assinador?: (caminho: string) => Promise<string | null>, renovou = false) {
   const send = vi.fn(async (_input: Record<string, unknown>) => ({ ok: true }));
+  const renovarEspelhoDosModelos = vi.fn(async (_alvo: { organizationId: string; channelSessionId: string }) => renovou);
   const completeFollowupTurn = vi.fn(async () => undefined);
   const d = {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -202,9 +230,10 @@ function deps(assinador?: (caminho: string) => Promise<string | null>) {
     knobs: {},
     channel: () => ({ send }),
     completeFollowupTurn,
+    renovarEspelhoDosModelos,
     ...(assinador ? { assinadorDeMidiaDaResposta: assinador } : {}),
   } as never;
-  return { d, send, completeFollowupTurn };
+  return { d, send, completeFollowupTurn, renovarEspelhoDosModelos };
 }
 
 function resultado(completeFollowupTurn: ReturnType<typeof vi.fn>): { kind: string; reason?: string } {
@@ -279,6 +308,174 @@ describe("passo `template` apontado para um modelo aprovado do canal", () => {
     expect(runBeforeSend).toHaveBeenCalledTimes(1);
     expect(runBeforeSend.mock.calls[0]![0].isTemplate).toBeUndefined();
     expect(send.mock.calls[0]![0].template).toBeUndefined();
+  });
+});
+
+/**
+ * O D3 da régua tem FOTO no cabeçalho, e o passo recusava: "não é texto". A foto
+ * que vai é a do próprio modelo aprovado (o link de exemplo que o espelho da
+ * conexão guarda), com o prazo do link conferido antes de sair.
+ *
+ * Sabotagem prevista: tirar o 4º argumento de `resolverVariaveisDoModelo` em
+ * `resolveModeloAprovado` deixa vermelho o primeiro caso (o passo volta a ser pulado).
+ */
+describe("passo `template` com cabeçalho de IMAGEM", () => {
+  const oeDaqui = (deslocamentoMs: number) => Math.floor((Date.now() + deslocamentoMs) / 1000).toString(16);
+  const FOTO = (oe: string) => `https://scontent.whatsapp.net/v/t61/foto.jpg?ccb=1-7&oh=abc&oe=${oe}`;
+
+  it("⭐ sai como modelo, com a imagem do próprio modelo no cabeçalho", async () => {
+    const { d, send, completeFollowupTurn } = deps();
+    const link = FOTO(oeDaqui(10 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: link }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].template).toEqual({
+      name: "lembrete_cafeteira",
+      language: "es",
+      values: { "header:1": link },
+    });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+  });
+
+  it("janela aberta, marketing com IMAGEM: continua modelo, porque o texto não leva a foto", async () => {
+    const { d, send } = deps();
+    const link = FOTO(oeDaqui(10 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: link }, ultimoInboundHa: 2, primeiroContato: true }),
+      { workerId: "w1" },
+    );
+
+    expect(send.mock.calls[0]![0].template).toMatchObject({ values: { "header:1": link } });
+  });
+
+  it("⭐ link da foto vencido: renova o espelho e sai com o link NOVO", async () => {
+    const { d, send, completeFollowupTurn, renovarEspelhoDosModelos } = deps(undefined, true);
+    const novo = FOTO(oeDaqui(30 * 86_400_000));
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({
+        modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(-60_000)), midiaRenovada: novo },
+        ultimoInboundHa: 72,
+      }),
+      { workerId: "w1" },
+    );
+
+    expect(renovarEspelhoDosModelos).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].template).toMatchObject({ values: { "header:1": novo } });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+  });
+
+  it("link da foto vencido e a renovação não trouxe link novo: pulado com o motivo, sem chamar o canal", async () => {
+    const { d, completeFollowupTurn, renovarEspelhoDosModelos } = deps(undefined, false);
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(-60_000)) }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(renovarEspelhoDosModelos).toHaveBeenCalledTimes(1);
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    const r = resultado(completeFollowupTurn);
+    expect(r.kind).toBe("skipped");
+    expect(r.reason).toContain("venceu");
+    expect(r.reason).toContain("Sincronizar com a Meta");
+  });
+
+  it("link dentro do prazo: não pede renovação nenhuma", async () => {
+    const { d, renovarEspelhoDosModelos } = deps(undefined, true);
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: FOTO(oeDaqui(10 * 86_400_000)) }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(renovarEspelhoDosModelos).not.toHaveBeenCalled();
+  });
+
+  it("modelo sem a mídia de exemplo no espelho: pulado com o motivo", async () => {
+    const { d, completeFollowupTurn } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE" }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    expect(resultado(completeFollowupTurn).reason).toContain("mídia de exemplo");
+  });
+});
+
+/**
+ * A MÍDIA REAL (21/12/2026): a Meta recusa o link de exemplo do espelho na
+ * entrega (131053). O link salvo no modelo (aba Modelos) vence o exemplo; o
+ * link fixo do passo vence os dois. O exemplo fica como último recurso.
+ */
+describe("passo `template` com cabeçalho de mídia: o link real vence o de exemplo", () => {
+  const oeDaqui = (deslocamentoMs: number) => Math.floor((Date.now() + deslocamentoMs) / 1000).toString(16);
+  const EXEMPLO = `https://scontent.whatsapp.net/v/t61/foto.jpg?ccb=1-7&oh=abc&oe=${oeDaqui(10 * 86_400_000)}`;
+  const SALVO = "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/foto.jpg?token=t";
+
+  it("⭐ com link salvo no modelo, é ele que vai — o link da CDN de exemplo não sai", async () => {
+    const { d, send, completeFollowupTurn } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: SALVO }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": SALVO });
+  });
+
+  it("⭐ link fixo no passo vence o salvo e o exemplo", async () => {
+    const { d, send } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID, template_values: { "header:1": { kind: "fixed", value: "https://cdn.exemplo/book-altus.pdf" } } }),
+      fakePool({ modelo: { status: "APPROVED", categoria: "MARKETING", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: SALVO }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": "https://cdn.exemplo/book-altus.pdf" });
+  });
+
+  it("link salvo vencido NÃO é motivo de recusa nem de renovação do espelho: o envio assina de novo", async () => {
+    const { d, send, renovarEspelhoDosModelos } = deps();
+    const vencido = SALVO.replace("token=t", `token=h.${btoa(JSON.stringify({ exp: 1 })).replace(/=+$/, "")}.s`);
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: vencido }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(renovarEspelhoDosModelos).not.toHaveBeenCalled();
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "header:1": vencido });
+  });
+
+  it("⭐ o turno já sai com o link do NOSSO storage assinado de novo (a conexão de parceiro não passa pelo sendTemplate da Meta)", async () => {
+    const { d, send } = deps();
+    const doTenant = `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=velho`;
+    const assinarMidiaDoNossoStorage = vi.fn(async (caminho: string) => `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${caminho}?token=novo`);
+    await criarHandler({ ...(d as object), assinarMidiaDoNossoStorage } as never)(
+      job({ template_id: MODELO_ID }),
+      fakePool({ modelo: { status: "APPROVED", cabecalho: "IMAGE", midia: EXEMPLO, midiaSalva: doTenant }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect(assinarMidiaDoNossoStorage).toHaveBeenCalledWith(`${ORG}/templates/foto.jpg`, undefined);
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({
+      "header:1": `https://x.supabase.co/storage/v1/object/sign/whatsapp-media/${ORG}/templates/foto.jpg?token=novo`,
+    });
+  });
+
+  it("valor fixo no corpo sai igual para todo contato, sem depender do negócio", async () => {
+    const { d, send } = deps();
+    await criarHandler(d)(
+      job({ template_id: MODELO_ID, template_values: { "1": { kind: "fixed", value: "Reserva Costa Verde" } } }),
+      fakePool({ modelo: { status: "APPROVED", texto: "Recebemos seu cadastro sobre o {{1}}." }, ultimoInboundHa: 72 }),
+      { workerId: "w1" },
+    );
+    expect((send.mock.calls[0]![0].template as { values: Record<string, string> }).values).toEqual({ "1": "Reserva Costa Verde" });
   });
 });
 
@@ -359,6 +556,44 @@ describe("passo `template` com variáveis, preenchidas pelo contato e pelo negó
     const r = resultado(completeFollowupTurn);
     expect(r.kind).toBe("skipped");
     expect(r.reason).toContain('campo "produto_nome" do negócio');
+  });
+
+  it("⭐ campo vazio (o {{1}} da Macro): além de encerrar, abre UMA tarefa para a equipe ANTES de concluir o passo", async () => {
+    criarTarefaDeAlerta.mockClear();
+    const { d, completeFollowupTurn } = deps();
+    const pool = fakePool({
+      modelo: { status: "APPROVED", texto: PEDIDO },
+      contato: { name: "Maria" },
+      negocio: { preco_texto: "R$ 189,90" },
+    }) as unknown as { query: ReturnType<typeof vi.fn> };
+    await criarHandler(d)(job({ template_id: MODELO_ID, template_values: MAPA }), pool as never, { workerId: "w1" });
+
+    expect(runBeforeSend).not.toHaveBeenCalled();
+    expect(criarTarefaDeAlerta).toHaveBeenCalledTimes(1);
+    const pedido = criarTarefaDeAlerta.mock.calls[0]![1];
+    expect(pedido).toMatchObject({
+      organizationId: ORG,
+      contactId: LEAD,
+      followupEnrollmentId: "11111111-1111-4111-8111-111111111111",
+      followupNodeId: "passo_recusado",
+      sourceKind: "followup",
+      titulo: "Follow-up de {{contact.name}} parado: a mensagem não pôde sair",
+    });
+    expect(String(pedido.descricao)).toContain('campo "produto_nome" do negócio');
+    // A busca da tarefa já aberta (sem empilhar no job reprocessado) roda antes.
+    const sqls = pool.query.mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((s) => /from crm_tasks/.test(s))).toBe(true);
+    // A tarefa nasce ANTES do desfecho do passo: o `complete` não pode pular o aviso.
+    expect(criarTarefaDeAlerta.mock.invocationCallOrder[0]!).toBeLessThan(completeFollowupTurn.mock.invocationCallOrder[0]!);
+    expect(resultado(completeFollowupTurn).kind).toBe("skipped");
+  });
+
+  it("controle: passo que SAI não abre tarefa nenhuma", async () => {
+    criarTarefaDeAlerta.mockClear();
+    const { d, completeFollowupTurn } = deps();
+    await criarHandler(d)(job({ template_id: MODELO_ID }), fakePool({ modelo: { status: "APPROVED" }, ultimoInboundHa: 72 }), { workerId: "w1" });
+    expect(resultado(completeFollowupTurn).kind).toBe("sent");
+    expect(criarTarefaDeAlerta).not.toHaveBeenCalled();
   });
 
   it("contato sem nome de gente (só o número): o {{1}} do nome não sai em branco", async () => {
@@ -736,9 +971,9 @@ describe("janela de 24 h já aberta: o modelo pago não é cobrado (#4835)", () 
     expect(resultado(completeFollowupTurn).kind).toBe("sent");
   });
 
-  // Cabeçalho de imagem, vídeo ou documento nem chega aqui: é variável que o
-  // passo não tem de onde tirar, e o modelo é recusado antes. A localização não
-  // tem variável, passa por esse filtro, e é ela que este caso prende.
+  // Cabeçalho de imagem tem caso próprio ("passo `template` com cabeçalho de
+  // IMAGEM"). A localização não tem variável nem mídia de exemplo, e é ela que
+  // este caso prende.
   it("janela aberta, marketing com LOCALIZAÇÃO no cabeçalho: continua modelo — o texto não leva o mapa", () =>
     continuaModelo({ status: "APPROVED", categoria: "MARKETING", cabecalho: "LOCATION" }));
 

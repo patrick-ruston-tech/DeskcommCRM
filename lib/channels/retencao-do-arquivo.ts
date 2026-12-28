@@ -139,24 +139,66 @@ function limiteEm(dias: number): string {
 }
 
 /**
- * Um tipo de evento cujo corpo fica MAIS tempo que o geral (fork Ruston,
- * 12/12/2026). O caso que a criou: as ligações do 3C
- * (`3c.call-history-was-created`), que o painel comercial lê deste arquivo — com
- * 7 dias o histórico de ligações sumia em uma semana.
+ * Uma fatia de eventos cujo corpo fica MAIS tempo que o geral (fork Ruston).
  *
- * Estreita de propósito: casa por `event_type` EXATO. Os demais provedores
- * (WAHA, Meta...) e os outros eventos do mesmo provedor (como
- * `3c.campanha_fora_do_filtro`, que traz lead de outro cliente) seguem no
- * prazo geral.
+ * 12/12/2026: nasceu para as ligações do 3C (`3c.call-history-was-created`),
+ * que o painel comercial lê deste arquivo — com 7 dias o histórico de ligações
+ * sumia em uma semana.
+ *
+ * 18/12/2026 (decisão do Gabriel): passou a valer para TODO evento do 3C, por
+ * PREFIXO (`3c.`) — inclusive `3c.campanha_fora_do_filtro` (onde cai a campanha
+ * MANUAL) e `3c.formato_nao_reconhecido`, que se perdiam em 7 dias sem que
+ * ninguém pudesse reprocessá-los. Os demais provedores (WAHA, Meta...) seguem
+ * no prazo geral.
+ *
+ * Duas formas: `eventType` casa o tipo EXATO; `prefixo` casa todo tipo que
+ * começa com ele (LIKE `prefixo%`). O prefixo não pode trazer curinga de LIKE
+ * (`%`, `_`, `*`, `\`) nem aspas — ver `prefixoSeguro`.
  */
-export interface ExcecaoDeRetencao {
-  eventType: string;
-  diasComCorpo: number;
-}
+export type ExcecaoDeRetencao =
+  | { eventType: string; prefixo?: undefined; diasComCorpo: number }
+  | { prefixo: string; eventType?: undefined; diasComCorpo: number };
 
 /** Aspas do PostgREST num item de lista: `.` e `,` são reservados lá dentro. */
 function itemDeLista(valor: string): string {
-  return `"${valor.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  return `"${valor.replace(/\\/g,"\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * O prefixo vira um LIKE; um `_` ou `%` nele casaria tipos que ninguém pediu
+ * (e um `*` vira `%` no PostgREST). Recusar é mais honesto que escapar: o único
+ * caso real (`3c.`) não precisa de escape nenhum.
+ */
+function prefixoSeguro(prefixo: string): string {
+  if (prefixo.length === 0 || /[%_*\\"]/.test(prefixo)) {
+    throw new Error(`prefixo de retenção inválido: ${JSON.stringify(prefixo)}`);
+  }
+  return prefixo;
+}
+
+/**
+ * O filtro `or` do passo GERAL: tudo que não cai em nenhuma exceção.
+ *
+ * `event_type` nulo entra de propósito — um `not.in`/`not.like` sozinho
+ * deixaria os nulos de fora (NULL NOT IN (...) é NULL, não verdadeiro) e eles
+ * nunca perderiam o corpo. Com mais de uma condição, elas vão num `and(...)`
+ * dentro do `or`: (nulo) OU (não é exato da lista E não começa com o prefixo).
+ */
+export function filtroDoGeral(excecoes: ExcecaoDeRetencao[]): string | null {
+  const exatos = excecoes.flatMap((e) => (e.eventType !== undefined ? [e.eventType] : []));
+  const prefixos = excecoes.flatMap((e) => (e.prefixo !== undefined ? [e.prefixo] : []));
+  const condicoes: string[] = [];
+  if (exatos.length > 0) {
+    condicoes.push(`event_type.not.in.(${exatos.map(itemDeLista).join(",")})`);
+  }
+  for (const p of prefixos) {
+    // Entre aspas porque o `.` do valor é reservado no `or`; o `*` é o curinga
+    // de LIKE do PostgREST (vira `%`).
+    condicoes.push(`event_type.not.like."${prefixoSeguro(p)}*"`);
+  }
+  if (condicoes.length === 0) return null;
+  const resto = condicoes.length === 1 ? condicoes[0] : `and(${condicoes.join(",")})`;
+  return `event_type.is.null,${resto}`;
 }
 
 /**
@@ -245,9 +287,10 @@ async function esvaziarFatia(
  * número de linhas para sempre. Colapsá-los num só forçaria a escolha entre
  * perder o índice forense cedo ou carregar o corpo por meses.
  *
- * `excecoes` dá a um `event_type` exato um prazo de corpo próprio: o passo
- * geral deixa essas linhas de fora (inclusive no UPDATE), e cada exceção tem o
- * seu passo, no mesmo molde de lote e idempotência. O passo 2 (apagar a linha)
+ * `excecoes` dá a um `event_type` exato, ou a um prefixo dele, um prazo de
+ * corpo próprio: o passo geral deixa essas linhas de fora (inclusive no
+ * UPDATE), e cada exceção tem o seu passo, no mesmo molde de lote e
+ * idempotência. O passo 2 (apagar a linha)
  * não conhece exceção: vale o mesmo horizonte para todas.
  */
 export async function podarArquivoDeWebhooks(
@@ -262,14 +305,11 @@ export async function podarArquivoDeWebhooks(
   const lote = opcoes.lote ?? LOTE_PADRAO;
   const excecoes = opcoes.excecoes ?? [];
 
-  // O passo GERAL: tudo que não é de tipo em exceção. `event_type` nulo entra
-  // de propósito — um `not.in` sozinho deixaria os nulos de fora (NULL NOT IN
-  // (...) é NULL, não verdadeiro) e eles nunca perderiam o corpo.
-  const tiposEmExcecao = excecoes.map((e) => itemDeLista(e.eventType)).join(",");
+  // O passo GERAL: tudo que não cai em exceção (ver `filtroDoGeral`). O
+  // prefixo é validado AQUI, antes de qualquer escrita.
+  const orDoGeral = filtroDoGeral(excecoes);
   const geral = await esvaziarFatia(admin, opcoes.diasComCorpo, lote, (q) =>
-    excecoes.length > 0
-      ? q.or(`event_type.is.null,event_type.not.in.(${tiposEmExcecao})`)
-      : q,
+    orDoGeral !== null ? q.or(orDoGeral) : q,
   );
 
   if (geral.falhouBusca) {
@@ -282,7 +322,9 @@ export async function podarArquivoDeWebhooks(
     // Busca falha numa exceção não derruba a rodada: a fatia volta a ser
     // escolhida em 5 minutos, como a geral.
     const r = await esvaziarFatia(admin, excecao.diasComCorpo, lote, (q) =>
-      q.eq("event_type", excecao.eventType),
+      excecao.prefixo !== undefined
+        ? q.like("event_type", `${prefixoSeguro(excecao.prefixo)}%`)
+        : q.eq("event_type", excecao.eventType),
     );
     esvaziadas += r.esvaziadas;
     encheu = encheu || r.encheu;

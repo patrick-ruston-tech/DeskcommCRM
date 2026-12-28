@@ -3,6 +3,7 @@ import type { Logger } from "@/lib/agent-engine/obs/logger";
 import { claimOfJob } from "@/lib/agent-engine/queue/claim";
 import { cancelJob, failJob, type JobRow } from "@/lib/agent-engine/queue/queue";
 import { registrarRetornoNaoEnviado } from "@/lib/agent-engine/agent/human-cases";
+import { disporReenvioDoOficial, ehReenvioDoOficial } from "@/lib/agent-engine/agent/aviso-da-equipe-do-followup";
 import { avisarRespostaDeCasoObsoleto } from "@/lib/atendimento/aviso-caso-obsoleto";
 import { descartarFollowupObsoleto } from "@/lib/atendimento/descartar-followup-obsoleto";
 import { StaleServiceBoundaryError } from "@/lib/atendimento/fronteira";
@@ -30,6 +31,12 @@ export async function disporJobAposFalha(
       job.payload.case_id,
       "o atendimento mudou antes do envio (fronteira do atendimento vencida)",
     );
+  }
+  // O REENVIO AUTOMÁTICO do WhatsApp oficial tem desfecho próprio: tarefa,
+  // nunca o aviso de "retorno combinado descartado".
+  if (ehReenvioDoOficial(job)) {
+    await disporReenvioDoOficial(pool, job, workerId, error, terminal, log);
+    return;
   }
   if (error instanceof StaleServiceBoundaryError && job.kind === "followup_turn") {
     await descartarFollowupObsoleto(pool, job, workerId, log);

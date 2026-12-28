@@ -10,8 +10,10 @@
  * (`resolveModeloAprovado` em `lib/agent-engine/agent/followup-turn.ts`) — a
  * tela não oferece o que o motor depois pula:
  *   - status que não dispara (pendente, rejeitado, pausado);
- *   - variável que não é texto (imagem do cabeçalho, sufixo de link de botão):
- *     contato e negócio não têm de onde tirar.
+ *   - variável que não é texto nem cabeçalho de mídia (sufixo de link de
+ *     botão): contato e negócio não têm de onde tirar. O cabeçalho de mídia
+ *     ENTRA: sai com a mídia do próprio modelo (`midiaDoCabecalhoDoModelo`), e
+ *     por isso não vira variável para a pessoa escolher a origem.
  *
  * Variável de TEXTO entra, com a lista das variáveis: o passo escolhe de onde
  * sai cada uma (`lib/channels/meta/variaveis-do-fluxo.ts`). O plano B da
@@ -21,8 +23,11 @@
 import { slotKey } from "@/lib/channels/meta/build-components";
 import { renderTemplateBody } from "@/lib/channels/meta/render-template";
 import { isStatusSendable } from "@/lib/channels/meta/template-binding";
-import { deriveTemplateContract } from "@/lib/channels/meta/template-contract";
-import { variavelPreenchivelPeloFluxo } from "@/lib/channels/meta/variaveis-do-fluxo";
+import { deriveTemplateContract, type ParamSlot } from "@/lib/channels/meta/template-contract";
+import {
+  slotDeMidiaDoCabecalho,
+  variavelPreenchivelPeloFluxo,
+} from "@/lib/channels/meta/variaveis-do-fluxo";
 
 export interface LinhaDeModeloDoCanal {
   id: string;
@@ -31,6 +36,8 @@ export interface LinhaDeModeloDoCanal {
   status: string;
   parameter_format: string | null;
   components: unknown;
+  /** A categoria da Meta (MARKETING, UTILITY, AUTHENTICATION). Ausente em linha antiga. */
+  category?: string | null;
 }
 
 export interface ModeloAprovadoDoFluxo {
@@ -42,6 +49,14 @@ export interface ModeloAprovadoDoFluxo {
   texto: string;
   /** As variáveis, na ordem do modelo. Vazio = modelo sem variável. */
   variaveis: VariavelDoModelo[];
+  /** A categoria da Meta, quando a linha traz: a reserva do 131049 só aceita UTILITY. */
+  categoria?: string | null;
+  /**
+   * O cabeçalho de mídia, quando o modelo tem: a chave do mapa (`"header:1"`) e
+   * o tipo. Presente, o editor oferece o LINK FIXO do arquivo para este passo;
+   * ausente, o passo manda a mídia salva no modelo ou a de exemplo.
+   */
+  midiaDoCabecalho?: { chave: string; tipo: "image" | "video" | "document" };
 }
 
 export interface VariavelDoModelo {
@@ -55,6 +70,12 @@ export interface VariavelDoModelo {
   noCabecalho: boolean;
 }
 
+function midiaDoCabecalhoDe(slots: ReadonlyArray<ParamSlot>): { midiaDoCabecalho?: ModeloAprovadoDoFluxo["midiaDoCabecalho"] } {
+  const slot = slots.find((s) => slotDeMidiaDoCabecalho(s));
+  if (!slot || (slot.expects !== "image" && slot.expects !== "video" && slot.expects !== "document")) return {};
+  return { midiaDoCabecalho: { chave: slotKey(slot.address, slot.key), tipo: slot.expects } };
+}
+
 export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloAprovadoDoFluxo[] {
   const saida: ModeloAprovadoDoFluxo[] = [];
   for (const l of linhas) {
@@ -65,7 +86,7 @@ export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloApr
       ...(l.parameter_format ? { parameter_format: l.parameter_format } : {}),
       components: l.components as never,
     });
-    if (contrato.slots.some((slot) => !variavelPreenchivelPeloFluxo(slot))) continue;
+    if (contrato.slots.some((slot) => !variavelPreenchivelPeloFluxo(slot) && !slotDeMidiaDoCabecalho(slot))) continue;
     saida.push({
       id: l.id,
       name: l.name,
@@ -75,13 +96,15 @@ export function modelosQueOFluxoEnvia(linhas: LinhaDeModeloDoCanal[]): ModeloApr
         language: l.language,
         ...(l.parameter_format ? { parameterFormat: l.parameter_format } : {}),
       }),
-      variaveis: contrato.slots.map((slot) => ({
+      variaveis: contrato.slots.filter((slot) => !slotDeMidiaDoCabecalho(slot)).map((slot) => ({
         chave: slotKey(slot.address, slot.key),
         marcador: `{{${slot.key}}}`,
         antes: slot.contextBefore,
         depois: slot.contextAfter,
         noCabecalho: slot.address.kind === "header",
       })),
+      ...(l.category !== undefined ? { categoria: l.category } : {}),
+      ...midiaDoCabecalhoDe(contrato.slots),
     });
   }
   return saida;

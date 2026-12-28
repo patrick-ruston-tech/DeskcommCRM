@@ -4476,6 +4476,9 @@ export const DICIONARIO: Traducoes = {
   "Se a janela de 24 horas já tiver fechado, mandar este modelo aprovado no lugar da IA": {
     es: "Si la ventana de 24 horas ya se cerró, enviar esta plantilla aprobada en lugar de la IA",
   },
+  "Se o WhatsApp recusar este modelo pelo limite de marketing, mandar uma vez este modelo de utilidade": {
+    es: "Si WhatsApp rechaza esta plantilla por el límite de marketing, enviar una vez esta plantilla de utilidad",
+  },
   "Nenhum modelo aprovado no WhatsApp ainda. Crie um em Conexões → Modelos e ele aparece aqui quando for aprovado.": {
     es: "Todavía no hay plantillas aprobadas en WhatsApp. Crea una en Conexiones → Plantillas y aparecerá aquí cuando se apruebe.",
   },
@@ -11771,6 +11774,8 @@ export const DICIONARIO: Traducoes = {
   "Encerrado porque o cliente respondeu": { es: "Finalizado porque el cliente respondió" },
   "Encerrado porque o cliente pediu para parar": { es: "Finalizado porque el cliente pidió parar" },
   "Encerrado porque o cliente disse que não tem interesse": { es: "Finalizado porque el cliente dijo que no tiene interés" },
+  "O WhatsApp não entregou a mensagem — a equipe recebeu uma tarefa": { es: "WhatsApp no entregó el mensaje — el equipo recibió una tarea" },
+  "Encerrado porque o número não tem WhatsApp": { es: "Finalizado porque el número no tiene WhatsApp" },
   "Encerrado porque uma pessoa assumiu a conversa": {
     es: "Finalizado porque una persona asumió la conversación",
   },
@@ -22506,6 +22511,15 @@ export const DICIONARIO: Traducoes = {
   "No iPhone, os avisos só funcionam no app aberto pela tela de início, com iOS 16.4 ou mais novo.": { es: "En el iPhone, los avisos solo funcionan en la app abierta desde la pantalla de inicio, con iOS 16.4 o más nuevo." },
   "Instale o app para abrir pelo ícone e receber os avisos.": { es: "Instala la app para abrirla desde el ícono y recibir los avisos." },
   "Instalar app": { es: "Instalar app" },
+  "Receba os avisos no iPhone: adicione o app à Tela de Início.": { es: "Recibe los avisos en el iPhone: agrega la app a la pantalla de inicio." },
+  "Receba os avisos no iPhone: abra este endereço no Safari e adicione o app à Tela de Início.": { es: "Recibe los avisos en el iPhone: abre esta dirección en Safari y agrega la app a la pantalla de inicio." },
+  "Ative as notificações para receber os avisos com o app fechado.": { es: "Activa las notificaciones para recibir los avisos con la app cerrada." },
+  "Notificações bloqueadas: libere em Ajustes › Notificações, no nome do app.": { es: "Notificaciones bloqueadas: permítelas en Ajustes › Notificaciones, en el nombre de la app." },
+  "Ativar notificações": { es: "Activar notificaciones" },
+  "Ver como": { es: "Ver cómo" },
+  "Agora não": { es: "Ahora no" },
+  "Os avisos não foram ligados neste aparelho.": { es: "Los avisos no se activaron en este dispositivo." },
+  "Ver o motivo": { es: "Ver el motivo" },
   "No menu do navegador (⋮), toque em Instalar app ou Adicionar à tela inicial.": { es: "En el menú del navegador (⋮), toca Instalar app o Agregar a la pantalla principal." },
   "Depois, abra pelo ícone novo e ligue os avisos em Notificações.": { es: "Después, abre desde el ícono nuevo y activa los avisos en Notificaciones." },
   "Não achou a opção? Se o link foi aberto por outro aplicativo (como o WhatsApp), toque em Abrir no Safari e repita.": { es: "¿No encontraste la opción? Si el enlace se abrió desde otra aplicación (como WhatsApp), toca Abrir en Safari y repite." },
@@ -23575,6 +23589,12 @@ export const DICIONARIO: Traducoes = {
   "Campo do contato": { es: "Campo del contacto" },
   "Da ação": { es: "De la acción" },
   "Variável do sistema": { es: "Variable del sistema" },
+  "Valor fixo (igual para todos)": { es: "Valor fijo (igual para todos)" },
+  "Texto que sai sempre neste lugar": { es: "Texto que sale siempre en este lugar" },
+  "Link da mídia do cabeçalho (https), só para este passo": { es: "Enlace del archivo del encabezado (https), solo para este paso" },
+  "Sem link aqui, sai a mídia salva no modelo (Conexões → Modelos) ou, na falta dela, a mídia de exemplo aprovada.": {
+    es: "Sin enlace aquí, sale el archivo guardado en la plantilla (Conexiones → Plantillas) o, si no hay, el archivo de ejemplo aprobado.",
+  },
   "Número da volta": { es: "Número de la vuelta" },
   "Total de voltas": { es: "Total de vueltas" },
   // As descrições do catálogo (`lib/variaveis/catalogo.ts`) que o seletor mostra

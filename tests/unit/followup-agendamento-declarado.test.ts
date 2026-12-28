@@ -92,6 +92,12 @@ const ESCRITORES: Record<string, { agenda: "agora" | "futuro" | "nenhum"; nota: 
       "ele é conduzido pelo turno do agente e não tem relógio (o CHECK `relogio_coerente` o põe " +
       "no grupo sem relógio). Omitir a coluna daria o default now() — nulo é não agendar.",
   },
+  "falha-do-oficial.ts": {
+    agenda: "nenhum",
+    nota:
+      "Só DESAGENDA: o 131026 (número sem WhatsApp) cancela a inscrição gravando " +
+      "`next_eval_at = null`. Mesmo caso de `encerrar-pela-recusa.ts` — `null` não tem relógio.",
+  },
   "encerrar-pela-recusa.ts": {
     agenda: "nenhum",
     nota:

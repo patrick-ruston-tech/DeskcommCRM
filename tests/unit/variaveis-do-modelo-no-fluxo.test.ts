@@ -14,8 +14,15 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  midiaDoCabecalhoParaEnvio,
+  midiaSalvaDoCabecalho,
+  nomeDoArquivoDoLink,
+  renovarLinksDoNossoStorage,
+} from "@/lib/channels/meta/midia-salva-do-cabecalho";
 import type { TemplateContract } from "@/lib/channels/meta/template-contract";
 import {
+  midiaDoCabecalhoDoModelo,
   resolverVariaveisDoModelo,
   type DadosParaVariaveis,
 } from "@/lib/channels/meta/variaveis-do-fluxo";
@@ -83,24 +90,32 @@ describe("1. resolução das variáveis", () => {
     ]);
   });
 
-  it("variável que não é texto (imagem do cabeçalho) recusa: contato e negócio não têm imagem", () => {
+  const imagem = {
+    address: { kind: "header" as const },
+    key: "1",
+    expects: "image" as const,
+    contextBefore: "",
+    contextAfter: "",
+  };
+
+  it("cabeçalho de imagem sem a mídia do modelo recusa: contato e negócio não têm imagem", () => {
+    const r = resolverVariaveisDoModelo(contrato([imagem]), { "header:1": { kind: "contact_name" } }, DADOS);
+    expect(r).toEqual({ ok: false, problemas: ["o cabeçalho é mídia e o modelo não tem mídia de exemplo"] });
+  });
+
+  it("cabeçalho de imagem com a mídia do modelo: sai o link, junto das variáveis do corpo", () => {
     const r = resolverVariaveisDoModelo(
-      contrato([
-        {
-          address: { kind: "header" },
-          key: "1",
-          expects: "image",
-          contextBefore: "",
-          contextAfter: "",
-        },
-      ]),
-      { "header:1": { kind: "contact_name" } },
+      contrato([imagem, corpo("1")]),
+      { "1": { kind: "lead_custom", key: "produto_nome" } },
       DADOS,
+      { link: "https://cdn.exemplo/foto.jpg" },
     );
-    expect(r).toEqual({
-      ok: false,
-      problemas: ["{{1}} do cabeçalho não é texto, e o fluxo só preenche texto"],
-    });
+    expect(r).toEqual({ ok: true, values: { "header:1": "https://cdn.exemplo/foto.jpg", "1": "Cafeteira Elétrica" } });
+  });
+
+  it("mídia do modelo indisponível: o motivo dela é o problema", () => {
+    const r = resolverVariaveisDoModelo(contrato([imagem]), undefined, DADOS, { motivo: "o link venceu", renovavel: true });
+    expect(r).toEqual({ ok: false, problemas: ["o link venceu"] });
   });
 
   it("nome que é só telefone não vira saudação", () => {
@@ -219,5 +234,166 @@ describe("3. o motor leva o mapa do nó até o pedido de envio", () => {
     const pedido = enqueueJob.mock.calls[0]![0] as { payload: Record<string, unknown> };
     expect(pedido.payload.template_id).toBe("22222222-2222-4222-8222-222222222222");
     expect(pedido.payload.template_values).toEqual(MAPA);
+  });
+});
+
+describe("4. a mídia de exemplo do cabeçalho do modelo", () => {
+  const AGORA = new Date("2026-12-18T20:00:00Z");
+  const oe = (d: Date) => Math.floor(d.getTime() / 1000).toString(16);
+  const comImagem = (handle: unknown) => [
+    { type: "HEADER", format: "IMAGE", example: { header_handle: handle } },
+    { type: "BODY", text: "Separei imagens do {{1}}." },
+  ];
+
+  it("⭐ link https dentro do prazo: é ele que vai", () => {
+    const link = `https://scontent.whatsapp.net/v/foto.jpg?oh=x&oe=${oe(new Date("2027-01-17T16:05:56Z"))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([link]), AGORA)).toEqual({ link });
+  });
+
+  it("link vencido (ou a 15 min de vencer) recusa com a data", () => {
+    const quase = `https://scontent.whatsapp.net/v/foto.jpg?oe=${oe(new Date(AGORA.getTime() + 5 * 60_000))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([quase]), AGORA)).toMatchObject({
+      motivo: expect.stringContaining("venceu"),
+      renovavel: true,
+    });
+  });
+
+  it("o link sai como o espelho guarda, sem reserializar a query assinada", () => {
+    const link = `https://scontent.whatsapp.net/v/foto.jpg?_nc_ht=a%2Eb&oh=x&oe=${oe(new Date("2027-01-17T16:05:56Z"))}`;
+    expect(midiaDoCabecalhoDoModelo(comImagem([link]), AGORA)).toEqual({ link });
+  });
+
+  it("link assinado do storage (JWT no `token`): vale até o `exp`, depois recusa sem renovação", () => {
+    const jwt = (exp: number) =>
+      `h.${btoa(JSON.stringify({ exp })).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_")}.s`;
+    const link = (exp: Date) =>
+      `https://x.supabase.co/storage/v1/object/sign/m/foto.jpg?token=${jwt(Math.floor(exp.getTime() / 1000))}`;
+    const valido = link(new Date("2027-01-01T00:00:00Z"));
+    expect(midiaDoCabecalhoDoModelo(comImagem([valido]), AGORA)).toEqual({ link: valido });
+    expect(midiaDoCabecalhoDoModelo(comImagem([link(new Date("2026-12-10T00:00:00Z"))]), AGORA)).toEqual({
+      motivo: expect.stringContaining("2026-12-10"),
+      renovavel: false,
+    });
+  });
+
+  it("sem `oe` vale como está (link que não expira)", () => {
+    expect(midiaDoCabecalhoDoModelo(comImagem(["https://cdn.exemplo/foto.jpg"]), AGORA)).toEqual({
+      link: "https://cdn.exemplo/foto.jpg",
+    });
+  });
+
+  it("handle da Meta (não é link) ou http recusa", () => {
+    expect(midiaDoCabecalhoDoModelo(comImagem(["4::aW1hZ2U="]), AGORA)).toMatchObject({
+      motivo: expect.any(String),
+      renovavel: true,
+    });
+    expect(midiaDoCabecalhoDoModelo(comImagem(["http://cdn.exemplo/foto.jpg"]), AGORA)).toMatchObject({
+      motivo: expect.stringContaining("https"),
+      renovavel: false,
+    });
+  });
+
+  it("modelo sem cabeçalho de mídia: null", () => {
+    expect(midiaDoCabecalhoDoModelo([{ type: "BODY", text: "Olá" }], AGORA)).toBeNull();
+    expect(midiaDoCabecalhoDoModelo([{ type: "HEADER", format: "TEXT", text: "Oi" }], AGORA)).toBeNull();
+  });
+});
+
+/**
+ * A MÍDIA REAL do cabeçalho (medido em produção em 21/12/2026): a Meta recusa o
+ * link de exemplo do espelho na entrega (131053). O link fixo do passo vence o
+ * link salvo no modelo, que vence a mídia de exemplo — e o link do nosso storage
+ * é assinado de novo na hora de mandar.
+ *
+ * Sabotagem prevista: voltar `midiaDoCabecalhoDoModelo` no lugar de
+ * `midiaDoCabecalhoParaEnvio` em `resolveModeloAprovado` deixa vermelho o caso
+ * do link salvo em `fluxo-envia-modelo-aprovado.test.ts`; tirar o ramo `fixed` de
+ * `resolverVariaveisDoModelo` deixa vermelho o primeiro caso abaixo.
+ */
+describe("5. valor fixo e a mídia real do cabeçalho", () => {
+  const AGORA = new Date("2026-12-22T12:00:00Z");
+  const EXEMPLO = "https://scontent.whatsapp.net/v/foto.jpg?oh=x&oe=6B4CF65F";
+  const SALVO = "https://x.supabase.co/storage/v1/object/sign/whatsapp-media/org/templates/book.pdf?token=t";
+  const comImagem = [
+    { type: "HEADER", format: "IMAGE", example: { header_handle: [EXEMPLO] } },
+    { type: "BODY", text: "Separei imagens do {{1}}." },
+  ];
+  const imagem = { address: { kind: "header" as const }, key: "1", expects: "image" as const, contextBefore: "", contextAfter: "" };
+  const documento = { ...imagem, expects: "document" as const };
+
+  it("⭐ valor fixo no corpo: sai igual para todo contato, mesmo sem campo no negócio", () => {
+    const r = resolverVariaveisDoModelo(
+      contrato([corpo("1"), corpo("2")]),
+      { "1": { kind: "contact_first_name" }, "2": { kind: "fixed", value: "Reserva Costa Verde" } },
+      { nomeDoContato: "Camila Souza", camposDoNegocio: {} },
+    );
+    expect(r).toEqual({ ok: true, values: { "1": "Camila", "2": "Reserva Costa Verde" } });
+  });
+
+  it("⭐ link fixo no cabeçalho vence a mídia do modelo", () => {
+    const r = resolverVariaveisDoModelo(
+      contrato([documento]),
+      { "header:1": { kind: "fixed", value: "https://cdn.exemplo/book-tabatinga.pdf" } },
+      DADOS,
+      { link: EXEMPLO },
+    );
+    expect(r).toEqual({ ok: true, values: { "header:1": "https://cdn.exemplo/book-tabatinga.pdf" } });
+  });
+
+  it("link fixo que não é https recusa o passo nomeando o cabeçalho", () => {
+    const r = resolverVariaveisDoModelo(contrato([documento]), { "header:1": { kind: "fixed", value: "ftp://x/y.pdf" } }, DADOS, { link: EXEMPLO });
+    expect(r).toEqual({ ok: false, problemas: ["{{1}} do cabeçalho tem um link fixo que não é https"] });
+  });
+
+  it("o grafo aceita a origem fixa e recusa valor vazio", () => {
+    const base = { mode: "template", template_id: "22222222-2222-4222-8222-222222222222" };
+    expect(actionConfigSchema.safeParse({ ...base, template_values: { "1": { kind: "fixed", value: "Altus América" } } }).success).toBe(true);
+    expect(actionConfigSchema.safeParse({ ...base, template_values: { "1": { kind: "fixed", value: "  " } } }).success).toBe(false);
+    expect(actionConfigSchema.safeParse({ ...base, fallback_template_id: "33333333-3333-4333-8333-333333333333", fallback_template_values: { "header:1": { kind: "fixed", value: "https://cdn.exemplo/a.pdf" } } }).success).toBe(true);
+  });
+
+  it("⭐ link salvo no modelo vence a mídia de exemplo; sem salvo, vale o exemplo; sem cabeçalho de mídia, null", () => {
+    expect(midiaDoCabecalhoParaEnvio(comImagem, { "header:1": SALVO }, AGORA)).toEqual({ link: SALVO });
+    expect(midiaDoCabecalhoParaEnvio(comImagem, {}, AGORA)).toEqual({ link: EXEMPLO });
+    expect(midiaDoCabecalhoParaEnvio(comImagem, null, AGORA)).toEqual({ link: EXEMPLO });
+    expect(midiaDoCabecalhoParaEnvio([{ type: "BODY", text: "Olá" }], { "header:1": SALVO }, AGORA)).toBeNull();
+  });
+
+  it("link salvo que não é https é ignorado (vale o exemplo)", () => {
+    expect(midiaSalvaDoCabecalho({ "header:1": "http://x/y.jpg" })).toBeNull();
+    expect(midiaSalvaDoCabecalho({ "header:1": "4::aW1hZ2U=" })).toBeNull();
+    expect(midiaSalvaDoCabecalho(["https://x/y.jpg"])).toBeNull();
+  });
+
+  it("o nome do documento: o download= do nosso link, senão o trecho final com extensão, senão nada", () => {
+    expect(nomeDoArquivoDoLink("https://x.supabase.co/storage/v1/object/sign/whatsapp-media/o/templates/ab12.pdf?token=t&download=Book%20Reserva%20Costa%20Verde.pdf")).toBe("Book Reserva Costa Verde.pdf");
+    expect(nomeDoArquivoDoLink("https://cdn.exemplo/materiais/Panfleto%20Altus.pdf")).toBe("Panfleto Altus.pdf");
+    expect(nomeDoArquivoDoLink("https://drive.google.com/uc?export=download&id=1UCALi")).toBeNull();
+    expect(nomeDoArquivoDoLink("não é link")).toBeNull();
+  });
+
+  it("⭐ link do nosso storage é assinado de novo antes de sair; link de fora passa intocado", async () => {
+    const assinar = vi.fn(async (caminho: string, download?: string) => `https://novo/${caminho}${download ? "?download=" + download : ""}`);
+    const valores = await renovarLinksDoNossoStorage(
+      contrato([documento, corpo("1")]),
+      { "header:1": SALVO + "&download=Book.pdf", "1": "Camila" },
+      assinar,
+      "org",
+    );
+    expect(assinar).toHaveBeenCalledWith("org/templates/book.pdf", "Book.pdf");
+    expect(valores).toEqual({ "header:1": "https://novo/org/templates/book.pdf?download=Book.pdf", "1": "Camila" });
+
+    const fora = await renovarLinksDoNossoStorage(contrato([documento]), { "header:1": "https://cdn.exemplo/a.pdf" }, assinar, "org");
+    expect(fora).toEqual({ "header:1": "https://cdn.exemplo/a.pdf" });
+    expect(assinar).toHaveBeenCalledTimes(1);
+  });
+
+  it("assinatura que falha (ou lança) deixa o link como está (a plataforma dirá o motivo)", async () => {
+    const valores = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => null, "org");
+    expect(valores).toEqual({ "header:1": SALVO });
+    const lancou = await renovarLinksDoNossoStorage(contrato([imagem]), { "header:1": SALVO }, async () => {
+      throw new Error("sem service role");
+    }, "org");
+    expect(lancou).toEqual({ "header:1": SALVO });
   });
 });

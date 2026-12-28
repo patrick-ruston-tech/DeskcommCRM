@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/client";
 import { useSendMessage } from "@/hooks/inbox/useSendMessage";
 import { PreviaDoModelo } from "@/components/channels/PreviaDoModelo";
-import { renderTemplatePreview } from "@/lib/channels/meta/render-template";
+import { renderTemplateBody, renderTemplatePreview } from "@/lib/channels/meta/render-template";
 import { fonteDeTemplates, rotaDeTemplates } from "@/lib/channels/templates-fonte";
 import { lerConteudo } from "@/lib/channels/template-conteudo";
 import { cn } from "@/lib/utils";
@@ -122,8 +122,16 @@ interface ModeloAprovado {
  * a conversa mostraria uma bolha em branco. O nome é pior que o texto e melhor
  * que nada — e só acontece em definição sem BODY, que a plataforma não aprova.
  */
-function textoDoModelo(modelo: ModeloAprovado): string {
-  return lerConteudo(modelo.components ?? []).body?.trim() || modelo.name;
+function textoDoModelo(modelo: ModeloAprovado, valores: Record<string, string> = {}): string {
+  // O texto da conversa é o que o CLIENTE leu: com os valores no lugar de
+  // `{{1}}`, `{{2}}`. Antes saía o corpo cru, e a conversa mostrava o marcador
+  // (o cliente recebia o valor; quem olhava a conversa, não). Mesmo núcleo da
+  // prévia (`renderTemplatePreview`), então a bolha é igual ao que foi visto.
+  const renderizado = renderTemplateBody(modelo.components ?? [], valores, {
+    name: modelo.name,
+    language: modelo.language,
+  }).trim();
+  return renderizado || lerConteudo(modelo.components ?? []).body?.trim() || modelo.name;
 }
 
 export function JanelaFechadaAviso({
@@ -229,7 +237,7 @@ export function JanelaFechadaAviso({
         //
         // O texto renderizado é também o que a conversa mostra depois: é o
         // mesmo caminho que o agente já usa quando manda modelo.
-        body: textoDoModelo(atual),
+        body: textoDoModelo(atual, valores),
         template_values: valores,
       },
       {

@@ -1299,7 +1299,8 @@ export function validateFlowForPublish(
       const cfg = node.config;
       const faltando =
         cfg.mode === 'template'
-          ? !!cfg.template_id && !prontos.has(cfg.template_id) && !doCanal.has(cfg.template_id)
+          ? (!!cfg.template_id && !prontos.has(cfg.template_id) && !doCanal.has(cfg.template_id)) ||
+            (!!cfg.fallback_template_id && !doCanal.has(cfg.fallback_template_id))
           : cfg.mode === 'ai_message' && !!cfg.fallback_template_id && !doCanal.has(cfg.fallback_template_id);
       if (faltando) {
         errors.push({ node_id: node.id, code: 'modelo_inexistente', message: MENSAGEM_MODELO_INEXISTENTE });
