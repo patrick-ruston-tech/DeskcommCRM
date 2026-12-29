@@ -315,8 +315,9 @@ O que fica para a F2-B (formatos e ajustes de aparência):
 - Avatar, auto-abrir, som, badge de não lidas e respostas rápidas.
 
 - `GET /webchat.js?k=<chave>`: um script pequeno, sem dependências, que cria a bolha e um iframe
-  para `/chat/<chave>`. O script só lê da página o `location.href`, o `referrer` e as UTMs da URL,
-  e os passa ao iframe por `postMessage`, com a origem conferida.
+  para `/chat/<chave>`. O script só lê da página o `location.href`, o `referrer`, as UTMs e os
+  identificadores de clique de anúncio da URL, e os atributos que a própria página entregar
+  (ver "API da página", na F5), e os passa ao iframe por `postMessage`, com a origem conferida.
 - `/chat/<chave>`: a janela do chat. Ela serve dentro do iframe e também como link direto, para bio,
   e-mail ou QR. Leva a marca da organização (`marcaDaSaida(org)`), nunca a do produto.
 - **Antes da primeira mensagem**, a janela mostra um aviso curto com o controlador dos dados:
@@ -399,6 +400,42 @@ Status: **F5 entregue** (código das tarefas 1 e 2 da fatia; sem migration e sem
   - A ingestão grava a página em `metadata.webchat_pagina` da primeira mensagem. Com UTM válida, estampa a origem no contato pela mesma função da landing com `wa.me` (`estamparOrigemDaPagina`), com a guarda de primeiro toque do banco. Se a estampa falhar, vira aviso no log e a mensagem entra do mesmo jeito.
   - Da segunda mensagem em diante o contexto é ignorado.
   - O selo "Chat no site" na Inbox e o relatório por canal (`fn_channel_metrics`, por conexão) já existiam: a conexão do chat aparece neles sem código novo.
+- **API da página (entrou depois da F5):**
+  - `window.__webchat.abrir()`, `fechar()` e `alternar()`: os botões do site abrem e fecham o chat.
+    No formato `pagina`, abrir e alternar fazem o mesmo que o clique na bolha (abrem a janela numa
+    aba; fora de um clique do visitante o navegador pode bloquear). No `embutido`, não fazem nada.
+    Antes de montar ou depois de `remover()`, não fazem nada e não lançam.
+  - `window.__webchat.atributos(obj)`: acrescenta pares chave/valor de origem do lead. Chave
+    `^[a-z][a-z0-9_]{0,39}$`, no máximo 15; valor texto, número ou booleano, convertido para texto,
+    aparado e cortado em 200 caracteres; valor vazio remove a chave; o resto é ignorado em silêncio.
+    Como o script carrega `async`, a página pode definir antes `window.__webchatAtributos = {...}`,
+    lido na montagem. Mudar um atributo reenvia o contexto ao iframe.
+  - Identificadores de clique: `gclid`, `gbraid`, `wbraid`, `fbclid` e `msclkid` saem da URL num
+    campo separado (`cliques`), nunca dentro do `href`. Passam INTEIROS (até 512 caracteres, alfabeto
+    seguro de URL) ou não passam: cortado, um identificador não casa com clique nenhum (o mesmo teto
+    do `fbclid` em `lib/plataformas-de-anuncio/meta/fbc.ts`).
+  - Na primeira mensagem, a ingestão grava `messages.metadata.webchat_pagina.cliques` e
+    `messages.metadata.webchat_atributos` (só quando houver), sem mudar `href`, `referrer` nem
+    `webchat_aceite`. A rota recusa (422) chave de clique desconhecida, clique acima de 512, chave de
+    atributo fora do formato, mais de 15 atributos ou valor acima de 200. O teto do corpo da rota de
+    mensagens passou de 8 KB para 16 KB (as outras rotas públicas seguem em 8 KB), para o pior caso
+    da primeira mensagem caber.
+  - Conversão: quando a mensagem gravada é a PRIMEIRA do visitante na conversa (texto ou atalho), a
+    rota responde `conversa_iniciada: true`; a janela avisa a página (`postMessage`
+    `{tipo: "conversa-iniciada"}`) uma vez por carga, e a bolha, uma vez por carregamento da página e
+    só com origem e janela conferidas, faz `window.dataLayer.push({event: <nome>})` e dispara
+    `webchat:conversa-iniciada` em `window`. O nome vem de `data-webchat-evento` no próprio
+    `<script>` (`^[A-Za-z0-9_.:-]{1,60}$`; padrão `webchat_conversa_iniciada`). Quem volta com
+    histórico já tem mensagem na conversa e não dispara.
+  - Exemplo de código colado:
+
+    ```html
+    <script>
+      window.__webchatAtributos = { origem_lp: "lp-exemplo", linha_interesse: "telhas" };
+    </script>
+    <script src="https://<crm>/webchat.js?k=wck_..." data-webchat-evento="loja_chat_conversa" async></script>
+    <button onclick="window.__webchat && window.__webchat.abrir()">Fale conosco</button>
+    ```
 - **Não entrou:**
   - Relatório por página de origem. O relatório agrupa por canal; por página fica para quando um pedido for medido.
   - Não medido: o filtro de canal da Inbox pela conexão do chat, e o rótulo de origem do chat na ficha do contato pela tela.
