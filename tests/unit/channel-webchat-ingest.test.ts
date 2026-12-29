@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { IngerirMensagemDoChatInput } from "@/lib/channels/webchat/ingest";
+
 import {
   cadeiasForaDaOrganizacao,
   criarClienteAdminFalso,
@@ -68,7 +70,7 @@ type Sobre = Partial<{
   aceite: { versao: string; em: string } | undefined;
   contato: { nome?: string; telefone?: string; email?: string } | undefined;
   coleta: Partial<Record<"nome" | "telefone" | "email", "oculto" | "opcional" | "obrigatorio">> | undefined;
-  contexto: { href?: string; referrer?: string; utm?: Record<string, string> } | undefined;
+  contexto: IngerirMensagemDoChatInput["contexto"];
   respostaPronta: string | undefined;
 }>;
 
