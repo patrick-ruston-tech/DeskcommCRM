@@ -5,7 +5,8 @@
  * O HTML vem de lib/channels/webchat/janela-html.ts: a estrutura e a configuração em
  * `#webchat-config`. Daqui saem o que a estrutura não traz (aceite, coleta, botão de fechar,
  * linha de estado), a conversa com as rotas públicas de sessão, mensagens e eventos, e a
- * ponte com a página de fora: manda `pronto` e `fechar`, recebe `contexto`.
+ * ponte com a página de fora: manda `pronto`, `fechar` e `conversa-iniciada` (quando o servidor
+ * confirma que a mensagem enviada foi a primeira do visitante na conversa), recebe `contexto`.
  *
  * JavaScript simples, sem módulo e sem build, servido como arquivo estático de public/.
  * Todo texto que vem do servidor, da configuração ou do visitante entra na tela como texto
@@ -26,6 +27,12 @@
   var NOMES_UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
   var LIMITE_TEXTO = 2000;
   var LIMITE_CONTEXTO = 200;
+  // Os mesmos da bolha (public/webchat.js) e da rota de mensagens: a janela confere de novo.
+  var NOMES_DE_CLIQUE = ["gclid", "gbraid", "wbraid", "fbclid", "msclkid"];
+  var CLIQUE_VALIDO = /^[A-Za-z0-9._~-]{1,512}$/;
+  var CHAVE_DE_ATRIBUTO = /^[a-z][a-z0-9_]{0,39}$/;
+  var LIMITE_DE_ATRIBUTOS = 15;
+  var CARACTERES_PROIBIDOS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
   var LIMITES_COLETA = { nome: 120, telefone: 30, email: 200 };
   var ESPERA_INICIAL_MS = 1000;
   var ESPERA_TETO_MS = 30000;
@@ -370,7 +377,11 @@
     return { tipo: bruto.tipo, url: bruto.url, nome: nome };
   }
 
-  /** Só o que a página de fora manda, aparado e cortado em 200 caracteres por valor. */
+  /**
+   * Só o que a página de fora manda, aparado e cortado em 200 caracteres por valor. Os
+   * identificadores de clique passam inteiros (até 512, alfabeto seguro de URL) ou não passam; os
+   * atributos, só com chave no formato, no máximo 15, valor de texto sem caractere de controle.
+   */
   function normalizarContexto(dados) {
     var entrada = dados && typeof dados === "object" ? dados : {};
     var utmEntrada = entrada.utm && typeof entrada.utm === "object" ? entrada.utm : {};
@@ -379,10 +390,33 @@
       var valor = textoCortado(utmEntrada[nome]).trim();
       if (valor) utm[nome] = valor;
     });
+    var cliquesEntrada = entrada.cliques && typeof entrada.cliques === "object" ? entrada.cliques : {};
+    var cliques = {};
+    NOMES_DE_CLIQUE.forEach(function (nome) {
+      var valor = typeof cliquesEntrada[nome] === "string" ? cliquesEntrada[nome].trim() : "";
+      if (CLIQUE_VALIDO.test(valor)) cliques[nome] = valor;
+    });
+    var atributosEntrada =
+      entrada.atributos && typeof entrada.atributos === "object" && !Array.isArray(entrada.atributos)
+        ? entrada.atributos
+        : {};
+    var atributos = {};
+    var quantos = 0;
+    Object.keys(atributosEntrada).forEach(function (chave) {
+      if (quantos >= LIMITE_DE_ATRIBUTOS || !CHAVE_DE_ATRIBUTO.test(chave)) return;
+      var bruto = atributosEntrada[chave];
+      if (typeof bruto !== "string") return;
+      var valor = bruto.replace(CARACTERES_PROIBIDOS, "").trim().slice(0, LIMITE_CONTEXTO);
+      if (!valor) return;
+      atributos[chave] = valor;
+      quantos += 1;
+    });
     return {
       href: textoCortado(entrada.href),
       referrer: textoCortado(entrada.referrer),
       utm: utm,
+      cliques: cliques,
+      atributos: atributos,
     };
   }
 
@@ -392,8 +426,8 @@
 
   /**
    * O que vai no corpo da PRIMEIRA mensagem: só os campos com valor. `href` e `referrer` entram
-   * só se forem texto não vazio; `utm` só se tiver alguma chave. Sem nenhum valor, nulo, e o
-   * corpo não leva o campo `contexto`.
+   * só se forem texto não vazio; `utm`, `cliques` e `atributos` só se tiverem alguma chave. Sem
+   * nenhum valor, nulo, e o corpo não leva o campo `contexto`.
    */
   function contextoParaEnvio(contexto) {
     if (!contexto || typeof contexto !== "object") return null;
@@ -404,6 +438,16 @@
     }
     if (contexto.utm && typeof contexto.utm === "object" && Object.keys(contexto.utm).length > 0) {
       saida.utm = contexto.utm;
+    }
+    if (contexto.cliques && typeof contexto.cliques === "object" && Object.keys(contexto.cliques).length > 0) {
+      saida.cliques = contexto.cliques;
+    }
+    if (
+      contexto.atributos &&
+      typeof contexto.atributos === "object" &&
+      Object.keys(contexto.atributos).length > 0
+    ) {
+      saida.atributos = contexto.atributos;
     }
     return Object.keys(saida).length > 0 ? saida : null;
   }
@@ -911,6 +955,8 @@
       valoresColeta: null,
       // Nenhum envio deu 2xx nesta carga da janela: um 422 agora é o da primeira mensagem.
       cargaComEnvioOk: false,
+      // A página já foi avisada de que a conversa começou (no máximo uma vez por carga).
+      conversaIniciadaAvisada: false,
       // Atendimento devolvido pela sessão (ou nulo). Cada aviso de horário sai uma vez por carga.
       atendimento: null,
       avisoForaMostrado: false,
@@ -1733,6 +1779,7 @@
               recebidos[pronta.id] = true;
               mostrarResposta(pronta);
             }
+            avisarConversaIniciada(r.corpo && r.corpo.data);
             return;
           }
           m.estado = "falhou";
@@ -1778,6 +1825,17 @@
           mostrarStatus("Sem conexão. Tente de novo.");
         },
       );
+    }
+
+    /**
+     * Conversão: o servidor diz `conversa_iniciada: true` quando a mensagem gravada é a PRIMEIRA do
+     * visitante na conversa (texto digitado ou atalho). A janela repassa à página uma vez por
+     * carga, sem dado nenhum; quem volta com histórico já tem mensagem e não dispara.
+     */
+    function avisarConversaIniciada(dados) {
+      if (estado.conversaIniciadaAvisada || !dados || dados.conversa_iniciada !== true) return;
+      estado.conversaIniciadaAvisada = true;
+      if (pai && typeof pai.postMessage === "function") pai.postMessage({ tipo: "conversa-iniciada" }, "*");
     }
 
     function enviarDoCampo() {
@@ -2326,6 +2384,7 @@
       lerAnexo: lerAnexo,
       validarColeta: validarColeta,
       normalizarContexto: normalizarContexto,
+      contextoParaEnvio: contextoParaEnvio,
       partesComLinks: partesComLinks,
       separarOpcoes: separarOpcoes,
       separarCartoes: separarCartoes,

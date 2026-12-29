@@ -1233,6 +1233,103 @@ data: ${JSON.stringify(aberta)}
     const [primeira] = corposDeMensagens(r.chamadas);
     expect(primeira!.contexto).toEqual({ utm: { utm_campaign: "natal" } });
   });
+
+  // ---------- API da página: cliques, atributos e conversão ----------
+
+  it("a primeira mensagem leva cliques e atributos do contexto, já conferidos de novo pela janela", async () => {
+    const r = await chegarAConversaComContexto({
+      href: "https://example.com/lp",
+      cliques: { gclid: " Cj0KCQ-abc ", fbclid: "a b", ttclid: "x", msclkid: "m".repeat(513) },
+      atributos: { origem_lp: " lp-telhado ", Ruim: "x", numero: 3, vazio: "  ", linha_interesse: "telhas" },
+    });
+    digitarEEnviar("Oi");
+    await esperarTudo();
+    digitarEEnviar("Tudo bem?");
+    await esperarTudo();
+
+    const [primeira, segunda] = corposDeMensagens(r.chamadas);
+    expect(primeira!.contexto).toEqual({
+      href: "https://example.com/lp",
+      cliques: { gclid: "Cj0KCQ-abc" },
+      atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+    });
+    expect("contexto" in segunda!).toBe(false);
+  });
+
+  it("contexto com cliques e atributos vazios não leva as chaves", async () => {
+    const r = await chegarAConversaComContexto({ href: "https://example.com/", cliques: {}, atributos: {} });
+    digitarEEnviar("Oi");
+    await esperarTudo();
+
+    const [primeira] = corposDeMensagens(r.chamadas);
+    expect(primeira!.contexto).toEqual({ href: "https://example.com/" });
+  });
+
+  it("no máximo 15 atributos passam da janela", async () => {
+    const atributos = Object.fromEntries(Array.from({ length: 20 }, (_v, i) => [`chave_${i}`, "v"]));
+    const r = await chegarAConversaComContexto({ atributos });
+    digitarEEnviar("Oi");
+    await esperarTudo();
+
+    const [primeira] = corposDeMensagens(r.chamadas);
+    expect(Object.keys((primeira!.contexto as { atributos: object }).atributos)).toHaveLength(15);
+  });
+
+  /** Abre sem coleta, com a rota de mensagens dizendo `conversa_iniciada` só no envio `comAviso`. */
+  async function conversaComAviso(comAviso: (n: number) => boolean) {
+    const r = roteador({
+      mensagens: (corpo, n) =>
+        json(201, {
+          data: {
+            mensagem_id: corpo.mensagem_id,
+            status: "ingested",
+            ...(comAviso(n) ? { conversa_iniciada: true } : {}),
+          },
+        }),
+    });
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    return { pai };
+  }
+
+  function avisosDeConversa(pai: { postMessage: ReturnType<typeof vi.fn> }) {
+    return pai.postMessage.mock.calls.filter(
+      (c) => (c[0] as { tipo?: string }).tipo === "conversa-iniciada",
+    );
+  }
+
+  it("servidor confirma a primeira mensagem: a janela avisa a página uma vez, sem dado nenhum", async () => {
+    // O servidor (de teste) repete o sinal em todo envio: a janela avisa uma vez só por carga.
+    const { pai } = await conversaComAviso(() => true);
+    digitarEEnviar("Oi");
+    await esperarTudo();
+    digitarEEnviar("Tudo bem?");
+    await esperarTudo();
+
+    const avisos = avisosDeConversa(pai);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]![0]).toEqual({ tipo: "conversa-iniciada" });
+  });
+
+  it("sem conversa_iniciada na resposta (conversa que já tinha mensagem do visitante) a janela não avisa", async () => {
+    const { pai } = await conversaComAviso(() => false);
+    digitarEEnviar("Oi");
+    await esperarTudo();
+
+    expect(avisosDeConversa(pai)).toHaveLength(0);
+  });
+
+  it("envio recusado não avisa a página", async () => {
+    const r = roteador({ mensagens: () => json(500, { error: { code: "internal_error" } }) });
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    digitarEEnviar("Oi");
+    await esperarTudo();
+
+    expect(avisosDeConversa(pai)).toHaveLength(0);
+  });
 });
 
 describe("lerAnexo", () => {
