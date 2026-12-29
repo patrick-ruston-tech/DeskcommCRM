@@ -311,12 +311,42 @@ describe("POST /api/v1/webchat/mensagens", () => {
     }
   });
 
-  it("corpo de 9 KB dá 413", async () => {
+  // A mensagem tem teto próprio (16 KB): a primeira leva o contexto da página, que no pior caso
+  // passa de 8 KB. As outras rotas públicas seguem em 8 KB (ver o caso da sessão).
+  it("corpo de 17 KB dá 413", async () => {
     const r = await mensagens(
-      pedido("mensagens", { mensagem_id: randomUUID(), texto: "x".repeat(9 * 1024) }, tokenDeVisitante()),
+      pedido("mensagens", { mensagem_id: randomUUID(), texto: "x".repeat(17 * 1024) }, tokenDeVisitante()),
     );
     expect(r.status).toBe(413);
     expect(h.ingerir).not.toHaveBeenCalled();
+  });
+
+  it("primeira mensagem no pior caso (texto, UTMs, 5 cliques de 512 e 15 atributos de 200) cabe e entra", async () => {
+    const utm = Object.fromEntries(
+      ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"].map((n) => [n, "u".repeat(200)]),
+    );
+    const cliques = Object.fromEntries(
+      ["gclid", "gbraid", "wbraid", "fbclid", "msclkid"].map((n) => [n, "c".repeat(512)]),
+    );
+    const atributos = Object.fromEntries(
+      Array.from({ length: 15 }, (_v, i) => [`a${"b".repeat(37)}${String(i).padStart(2, "0")}`, "v".repeat(200)]),
+    );
+    const corpo = {
+      mensagem_id: randomUUID(),
+      texto: "ã".repeat(2000),
+      aceite: { versao: "v1" },
+      contato: { nome: "n".repeat(120), telefone: "+5511999999999", email: "visitante@exemplo.com" },
+      contexto: {
+        href: `https://loja.example/${"p".repeat(170)}`,
+        referrer: `https://busca.example/${"r".repeat(170)}`,
+        utm,
+        cliques,
+        atributos,
+      },
+    };
+    expect(new TextEncoder().encode(JSON.stringify(corpo)).length).toBeGreaterThan(8192);
+    const r = await mensagens(pedido("mensagens", corpo, tokenDeVisitante()));
+    expect(r.status).toBe(201);
   });
 
   it("erro inesperado vira 500 registrado, sem o token nem o texto no log", async () => {
@@ -615,6 +645,91 @@ describe("POST /api/v1/webchat/mensagens", () => {
     );
     expect(r.status).toBe(422);
     expect(h.ingerir).not.toHaveBeenCalled();
+  });
+
+  it("cliques e atributos válidos chegam à ingestão dentro do contexto", async () => {
+    const r = await mensagens(
+      pedido(
+        "mensagens",
+        {
+          mensagem_id: randomUUID(),
+          texto: "oi",
+          contexto: {
+            href: "https://loja.example/",
+            cliques: { gclid: "Cj0KCQ-abc_123", fbclid: "IwAR0xyz" },
+            atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+          },
+        },
+        tokenDeVisitante(),
+      ),
+    );
+    expect(r.status).toBe(201);
+    expect(h.ingerir.mock.calls[0]![1]).toMatchObject({
+      contexto: {
+        cliques: { gclid: "Cj0KCQ-abc_123", fbclid: "IwAR0xyz" },
+        atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+      },
+    });
+  });
+
+  it.each([
+    ["clique com chave desconhecida", { cliques: { ttclid: "x" } }],
+    ["clique acima de 512 caracteres", { cliques: { gclid: "a".repeat(513) } }],
+    ["atributo com chave maiúscula", { atributos: { Origem: "x" } }],
+    ["atributo com chave que começa por número", { atributos: { "1origem": "x" } }],
+    ["atributo com chave de 41 caracteres", { atributos: { ["a".repeat(41)]: "x" } }],
+    ["atributo com valor acima de 200", { atributos: { origem: "v".repeat(201) } }],
+    ["atributo com valor que não é texto", { atributos: { origem: 3 } }],
+    [
+      "16 atributos",
+      { atributos: Object.fromEntries(Array.from({ length: 16 }, (_v, i) => [`chave_${i}`, "x"])) },
+    ],
+  ])("contexto com %s dá 422 e nada é ingerido", async (_nome, extra) => {
+    const r = await mensagens(
+      pedido("mensagens", { mensagem_id: randomUUID(), texto: "oi", contexto: extra }, tokenDeVisitante()),
+    );
+    expect(r.status).toBe(422);
+    expect(h.ingerir).not.toHaveBeenCalled();
+  });
+
+  it("15 atributos e chave de 40 caracteres passam", async () => {
+    const atributos = Object.fromEntries(Array.from({ length: 15 }, (_v, i) => [`chave_${i}`, "x"]));
+    atributos["a".repeat(40)] = "y";
+    delete atributos.chave_0;
+    const r = await mensagens(
+      pedido("mensagens", { mensagem_id: randomUUID(), texto: "oi", contexto: { atributos } }, tokenDeVisitante()),
+    );
+    expect(r.status).toBe(201);
+  });
+
+  it("primeira mensagem gravada devolve conversa_iniciada: true", async () => {
+    h.ingerir.mockImplementation(async (_banco: unknown, p: { mensagemId: string }) => ({
+      status: "ingested",
+      conversationId: "conversa-de-teste",
+      messageId: p.mensagemId,
+      primeira: true,
+    }));
+    const r = await resposta(
+      await mensagens(pedido("mensagens", { mensagem_id: randomUUID(), texto: "oi" }, tokenDeVisitante())),
+    );
+    expect(r.status).toBe(201);
+    expect((r.body as { data: Record<string, unknown> }).data.conversa_iniciada).toBe(true);
+  });
+
+  it.each([
+    ["mensagem seguinte", { status: "ingested", primeira: false }],
+    ["reenvio (duplicate)", { status: "duplicate" }],
+  ])("%s não devolve conversa_iniciada", async (_nome, extra) => {
+    h.ingerir.mockImplementation(async () => ({
+      conversationId: "conversa-de-teste",
+      messageId: null,
+      ...extra,
+    }));
+    const r = await resposta(
+      await mensagens(pedido("mensagens", { mensagem_id: randomUUID(), texto: "oi" }, tokenDeVisitante())),
+    );
+    expect(r.status).toBe(201);
+    expect((r.body as { data: Record<string, unknown> }).data).not.toHaveProperty("conversa_iniciada");
   });
 
   it("sem contexto, a ingestão não recebe o campo e nada muda", async () => {

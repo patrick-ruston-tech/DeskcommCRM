@@ -8,6 +8,15 @@
 /** Teto do corpo de qualquer pedido público do chat. Mensagem de 2.000 caracteres cabe folgada. */
 export const TAMANHO_MAXIMO_DO_CORPO = 8192;
 
+/**
+ * Teto do corpo do envio de MENSAGEM. A primeira mensagem leva, além do texto (até 2.000
+ * caracteres, até 6 KB em UTF-8) e da coleta, o contexto da página: página, referrer, UTMs, até 5
+ * identificadores de clique inteiros (até 512 cada) e até 15 atributos (chave de 40 e valor de 200).
+ * No pior caso isso passa de 8 KB, e a primeira mensagem daria 413 sem chance de reenvio; com 16 KB
+ * o pior caso cabe. As outras rotas públicas seguem no teto de 8 KB.
+ */
+export const TAMANHO_MAXIMO_DO_CORPO_DA_MENSAGEM = 16384;
+
 export type LeituraDoCorpo =
   | { ok: true; valor: unknown }
   | { ok: false; motivo: "grande" | "invalido" };
@@ -17,12 +26,15 @@ export type LeituraDoCorpo =
  * para no meio, sem ler o resto). JSON que não lê dá `invalido`. O `content-length` declarado
  * acima do teto recusa antes de qualquer leitura.
  */
-export async function lerCorpoJson(req: Request): Promise<LeituraDoCorpo> {
+export async function lerCorpoJson(
+  req: Request,
+  limite: number = TAMANHO_MAXIMO_DO_CORPO,
+): Promise<LeituraDoCorpo> {
   const declarado = req.headers.get("content-length");
-  if (declarado !== null && Number(declarado) > TAMANHO_MAXIMO_DO_CORPO) {
+  if (declarado !== null && Number(declarado) > limite) {
     return { ok: false, motivo: "grande" };
   }
-  const bytes = await lerAteOLimite(req.body, TAMANHO_MAXIMO_DO_CORPO);
+  const bytes = await lerAteOLimite(req.body, limite);
   if (bytes === null) return { ok: false, motivo: "grande" };
   try {
     return { ok: true, valor: JSON.parse(new TextDecoder().decode(bytes)) };

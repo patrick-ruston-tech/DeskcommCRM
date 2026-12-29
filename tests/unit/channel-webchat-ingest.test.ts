@@ -595,6 +595,61 @@ describe("origem da página e contexto — só na primeira mensagem", () => {
     });
   });
 
+  it("primeira mensagem grava cliques em webchat_pagina e atributos em webchat_atributos, sem mexer no resto", async () => {
+    const falso = cenario();
+    const r = await ingerir(falso, {
+      contexto: {
+        href: "https://loja.example/lp?utm_source=g",
+        referrer: "https://busca.example/",
+        utm: { utm_source: "g" },
+        cliques: { gclid: "Cj0KCQ-abc_1", fbclid: "IwAR0.x~y", msclkid: "a b", wbraid: undefined },
+        atributos: { origem_lp: " lp-telhado ", linha_interesse: "telhas", Ruim: "x", vazio: " " },
+      },
+    });
+
+    expect(r).toMatchObject({ status: "ingested", primeira: true });
+    expect(linhasDaTabela(falso, "messages")[0]?.metadata).toEqual({
+      webchat_aceite: { versao: VERSAO, em: AGORA.toISOString() },
+      webchat_pagina: {
+        href: "https://loja.example/lp?utm_source=g",
+        referrer: "https://busca.example/",
+        cliques: { gclid: "Cj0KCQ-abc_1", fbclid: "IwAR0.x~y" },
+      },
+      webchat_atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+    });
+  });
+
+  it("só cliques, sem página: webchat_pagina leva só os cliques; cliques e atributos vazios não criam chave", async () => {
+    const soCliques = cenario();
+    await ingerir(soCliques, { contexto: { cliques: { gbraid: "0AAA" }, atributos: {} } });
+    expect(linhasDaTabela(soCliques, "messages")[0]?.metadata).toEqual({
+      webchat_aceite: { versao: VERSAO, em: AGORA.toISOString() },
+      webchat_pagina: { cliques: { gbraid: "0AAA" } },
+    });
+
+    const vazios = cenario();
+    await ingerir(vazios, { contexto: { cliques: {}, atributos: {} } });
+    expect(linhasDaTabela(vazios, "messages")[0]?.metadata).toEqual({
+      webchat_aceite: { versao: VERSAO, em: AGORA.toISOString() },
+    });
+  });
+
+  it("segunda mensagem não grava cliques nem atributos e não diz primeira", async () => {
+    const falso = cenario();
+    await ingerir(falso, { contexto: { atributos: { origem_lp: "a" } } });
+    vincularConversa(falso);
+
+    const r = await ingerir(falso, {
+      mensagemId: "m-2",
+      texto: "segunda",
+      aceite: undefined,
+      contexto: { cliques: { gclid: "outro" }, atributos: { origem_lp: "b" } },
+    });
+
+    expect(r).toMatchObject({ status: "ingested", primeira: false });
+    expect(linhasDaTabela(falso, "messages")[1]).not.toHaveProperty("metadata");
+  });
+
   it("segunda mensagem com contexto não estampa de novo e não grava a página", async () => {
     const falso = cenario();
     await ingerir(falso, { contexto: { href: "https://a.example/", utm: { utm_source: "ig" } } });
