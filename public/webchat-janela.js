@@ -5,7 +5,8 @@
  * O HTML vem de lib/channels/webchat/janela-html.ts: a estrutura e a configuração em
  * `#webchat-config`. Daqui saem o que a estrutura não traz (aceite, coleta, botão de fechar,
  * linha de estado), a conversa com as rotas públicas de sessão, mensagens e eventos, e a
- * ponte com a página de fora: manda `pronto` e `fechar`, recebe `contexto`.
+ * ponte com a página de fora: manda `pronto`, `fechar` e `conversa-iniciada` (quando o servidor
+ * confirma que a mensagem enviada foi a primeira do visitante na conversa), recebe `contexto`.
  *
  * JavaScript simples, sem módulo e sem build, servido como arquivo estático de public/.
  * Todo texto que vem do servidor, da configuração ou do visitante entra na tela como texto
@@ -26,6 +27,15 @@
   var NOMES_UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
   var LIMITE_TEXTO = 2000;
   var LIMITE_CONTEXTO = 200;
+  // Os mesmos da bolha (public/webchat.js) e da rota de mensagens: a janela confere de novo.
+  var NOMES_DE_CLIQUE = ["gclid", "gbraid", "wbraid", "fbclid", "msclkid"];
+  var CLIQUE_VALIDO = /^[A-Za-z0-9._~-]{1,512}$/;
+  var CHAVE_DE_ATRIBUTO = /^[a-z][a-z0-9_]{0,39}$/;
+  var LIMITE_DE_ATRIBUTOS = 15;
+  // Teto do corpo da mensagem no servidor (16 KB, `TAMANHO_MAXIMO_DO_CORPO_DA_MENSAGEM`) menos uma
+  // folga de 1 KB: acima disso a janela tira atributos e cliques do contexto antes de enviar.
+  var LIMITE_DO_CORPO_EM_BYTES = 15360;
+  var CARACTERES_PROIBIDOS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
   var LIMITES_COLETA = { nome: 120, telefone: 30, email: 200 };
   var ESPERA_INICIAL_MS = 1000;
   var ESPERA_TETO_MS = 30000;
@@ -370,7 +380,11 @@
     return { tipo: bruto.tipo, url: bruto.url, nome: nome };
   }
 
-  /** Só o que a página de fora manda, aparado e cortado em 200 caracteres por valor. */
+  /**
+   * Só o que a página de fora manda, aparado e cortado em 200 caracteres por valor. Os
+   * identificadores de clique passam inteiros (até 512, alfabeto seguro de URL) ou não passam; os
+   * atributos, só com chave no formato, no máximo 15, valor de texto sem caractere de controle.
+   */
   function normalizarContexto(dados) {
     var entrada = dados && typeof dados === "object" ? dados : {};
     var utmEntrada = entrada.utm && typeof entrada.utm === "object" ? entrada.utm : {};
@@ -379,10 +393,33 @@
       var valor = textoCortado(utmEntrada[nome]).trim();
       if (valor) utm[nome] = valor;
     });
+    var cliquesEntrada = entrada.cliques && typeof entrada.cliques === "object" ? entrada.cliques : {};
+    var cliques = {};
+    NOMES_DE_CLIQUE.forEach(function (nome) {
+      var valor = typeof cliquesEntrada[nome] === "string" ? cliquesEntrada[nome].trim() : "";
+      if (CLIQUE_VALIDO.test(valor)) cliques[nome] = valor;
+    });
+    var atributosEntrada =
+      entrada.atributos && typeof entrada.atributos === "object" && !Array.isArray(entrada.atributos)
+        ? entrada.atributos
+        : {};
+    var atributos = {};
+    var quantos = 0;
+    Object.keys(atributosEntrada).forEach(function (chave) {
+      if (quantos >= LIMITE_DE_ATRIBUTOS || !CHAVE_DE_ATRIBUTO.test(chave)) return;
+      var bruto = atributosEntrada[chave];
+      if (typeof bruto !== "string") return;
+      var valor = bruto.replace(CARACTERES_PROIBIDOS, "").trim().slice(0, LIMITE_CONTEXTO);
+      if (!valor) return;
+      atributos[chave] = valor;
+      quantos += 1;
+    });
     return {
       href: textoCortado(entrada.href),
       referrer: textoCortado(entrada.referrer),
       utm: utm,
+      cliques: cliques,
+      atributos: atributos,
     };
   }
 
@@ -392,8 +429,8 @@
 
   /**
    * O que vai no corpo da PRIMEIRA mensagem: só os campos com valor. `href` e `referrer` entram
-   * só se forem texto não vazio; `utm` só se tiver alguma chave. Sem nenhum valor, nulo, e o
-   * corpo não leva o campo `contexto`.
+   * só se forem texto não vazio; `utm`, `cliques` e `atributos` só se tiverem alguma chave. Sem
+   * nenhum valor, nulo, e o corpo não leva o campo `contexto`.
    */
   function contextoParaEnvio(contexto) {
     if (!contexto || typeof contexto !== "object") return null;
@@ -405,7 +442,67 @@
     if (contexto.utm && typeof contexto.utm === "object" && Object.keys(contexto.utm).length > 0) {
       saida.utm = contexto.utm;
     }
+    if (contexto.cliques && typeof contexto.cliques === "object" && Object.keys(contexto.cliques).length > 0) {
+      saida.cliques = contexto.cliques;
+    }
+    if (
+      contexto.atributos &&
+      typeof contexto.atributos === "object" &&
+      Object.keys(contexto.atributos).length > 0
+    ) {
+      saida.atributos = contexto.atributos;
+    }
     return Object.keys(saida).length > 0 ? saida : null;
+  }
+
+  /** Tamanho do texto em UTF-8, em bytes (par substituto conta 4; o resto, 1, 2 ou 3). */
+  function bytesUtf8(texto) {
+    var total = 0;
+    for (var i = 0; i < texto.length; i++) {
+      var codigo = texto.charCodeAt(i);
+      if (codigo < 0x80) total += 1;
+      else if (codigo < 0x800) total += 2;
+      else if (codigo >= 0xd800 && codigo <= 0xdbff && i + 1 < texto.length) {
+        var seguinte = texto.charCodeAt(i + 1);
+        if (seguinte >= 0xdc00 && seguinte <= 0xdfff) {
+          total += 4;
+          i += 1;
+        } else total += 3;
+      } else total += 3;
+    }
+    return total;
+  }
+
+  /**
+   * O corpo da mensagem cabendo em `limite` bytes de JSON: se não cabe, tira os atributos do fim
+   * para o começo e, se ainda não couber, os cliques, um a um. Não mexe no texto, no aceite, na
+   * coleta, na página nem nas UTMs (sem isso não sobra nada a cortar: vai como está e o servidor
+   * decide). Devolve um corpo novo; o de entrada não muda.
+   */
+  function cortarCorpoPorBytes(corpo, limite) {
+    if (!corpo || !corpo.contexto || bytesUtf8(JSON.stringify(corpo)) <= limite) return corpo;
+    var saida = {};
+    Object.keys(corpo).forEach(function (k) {
+      saida[k] = corpo[k];
+    });
+    var contexto = {};
+    Object.keys(corpo.contexto).forEach(function (k) {
+      contexto[k] = corpo.contexto[k];
+    });
+    saida.contexto = contexto;
+    ["atributos", "cliques"].forEach(function (campo) {
+      if (!contexto[campo] || typeof contexto[campo] !== "object") return;
+      var copia = {};
+      var chaves = Object.keys(contexto[campo]);
+      chaves.forEach(function (k) {
+        copia[k] = contexto[campo][k];
+      });
+      contexto[campo] = copia;
+      while (chaves.length > 0 && bytesUtf8(JSON.stringify(saida)) > limite) delete copia[chaves.pop()];
+      if (Object.keys(copia).length === 0) delete contexto[campo];
+    });
+    if (Object.keys(contexto).length === 0) delete saida.contexto;
+    return saida;
   }
 
   /** Só aceita a mensagem da página que embute a janela, com tipo `contexto`. */
@@ -911,6 +1008,10 @@
       valoresColeta: null,
       // Nenhum envio deu 2xx nesta carga da janela: um 422 agora é o da primeira mensagem.
       cargaComEnvioOk: false,
+      // A página já foi avisada de que a conversa começou (no máximo uma vez por carga).
+      conversaIniciadaAvisada: false,
+      // A rota recusou (422) a 1ª mensagem com `cliques`/`atributos`: daqui em diante vai sem eles.
+      contextoSemCamposNovos: false,
       // Atendimento devolvido pela sessão (ou nulo). Cada aviso de horário sai uma vez por carga.
       atendimento: null,
       avisoForaMostrado: false,
@@ -1702,9 +1803,16 @@
         corpo.aceite = { versao: config.versaoDoAviso };
         if (estado.contato) corpo.contato = estado.contato;
         var contexto = contextoParaEnvio(estado.contexto);
+        // Servidor que recusou `cliques`/`atributos` (versão anterior a eles): a 1ª mensagem vai sem.
+        if (contexto && estado.contextoSemCamposNovos) {
+          delete contexto.cliques;
+          delete contexto.atributos;
+          if (Object.keys(contexto).length === 0) contexto = null;
+        }
         if (contexto) corpo.contexto = contexto;
         // Atalho com resposta pronta: só o índice vai; o servidor tira o texto da configuração.
         if (typeof m.atalho === "number") corpo.atalho = m.atalho;
+        corpo = cortarCorpoPorBytes(corpo, LIMITE_DO_CORPO_EM_BYTES);
       }
 
       pedirJson(ROTA_MENSAGENS, "POST", corpo, estado.token).then(
@@ -1733,6 +1841,7 @@
               recebidos[pronta.id] = true;
               mostrarResposta(pronta);
             }
+            avisarConversaIniciada(r.corpo && r.corpo.data);
             return;
           }
           m.estado = "falhou";
@@ -1745,6 +1854,15 @@
           }
           if (r.status === 404) {
             indisponivel();
+            return;
+          }
+          var levouCamposNovos =
+            !!corpo.contexto && (!!corpo.contexto.cliques || !!corpo.contexto.atributos);
+          if (r.status === 422 && !estado.cargaComEnvioOk && levouCamposNovos && !estado.contextoSemCamposNovos) {
+            // Janela nova com servidor anterior a `cliques`/`atributos` (volta de versão, cache):
+            // ele recusa o corpo inteiro. Reenvia UMA vez, sem os dois, o mesmo mensagem_id.
+            estado.contextoSemCamposNovos = true;
+            enviarMensagem(m);
             return;
           }
           if (r.status === 422 && !estado.cargaComEnvioOk) {
@@ -1778,6 +1896,17 @@
           mostrarStatus("Sem conexão. Tente de novo.");
         },
       );
+    }
+
+    /**
+     * Conversão: o servidor diz `conversa_iniciada: true` quando a mensagem gravada é a PRIMEIRA do
+     * visitante na conversa (texto digitado ou atalho). A janela repassa à página uma vez por
+     * carga, sem dado nenhum; quem volta com histórico já tem mensagem e não dispara.
+     */
+    function avisarConversaIniciada(dados) {
+      if (estado.conversaIniciadaAvisada || !dados || dados.conversa_iniciada !== true) return;
+      estado.conversaIniciadaAvisada = true;
+      if (pai && typeof pai.postMessage === "function") pai.postMessage({ tipo: "conversa-iniciada" }, "*");
     }
 
     function enviarDoCampo() {
@@ -2326,6 +2455,9 @@
       lerAnexo: lerAnexo,
       validarColeta: validarColeta,
       normalizarContexto: normalizarContexto,
+      contextoParaEnvio: contextoParaEnvio,
+      cortarCorpoPorBytes: cortarCorpoPorBytes,
+      bytesUtf8: bytesUtf8,
       partesComLinks: partesComLinks,
       separarOpcoes: separarOpcoes,
       separarCartoes: separarCartoes,

@@ -11,13 +11,27 @@
  * resposta pronta sai da configuração do canal no servidor, nunca do corpo; índice que não existe,
  * atalho sem resposta ou texto diferente do rótulo: mensagem comum. Quando a resposta pronta sai,
  * ela volta em `resposta` (`{ id, texto, em }`, o formato do evento do fluxo).
+ *
+ * `conversa_iniciada: true` volta quando a mensagem gravada é a PRIMEIRA do visitante na conversa:
+ * é o sinal que a janela repassa à página para a conversão (`dataLayer`). Reenvio (`duplicate`) e
+ * mensagens seguintes não levam o campo.
  */
 import { z } from "zod";
 
 import { fail, ok } from "@/lib/api/wrappers";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
 import { conexaoPeloId, tokenDoBearer } from "@/lib/channels/webchat/conexao-pela-chave";
-import { descreverErro, lerCorpoJson } from "@/lib/channels/webchat/entrada-publica";
+import {
+  CHAVE_DE_ATRIBUTO,
+  LIMITE_DE_ATRIBUTOS,
+  TAMANHO_MAXIMO_DO_ATRIBUTO,
+  TAMANHO_MAXIMO_DO_CLIQUE,
+} from "@/lib/channels/webchat/contexto-da-pagina";
+import {
+  descreverErro,
+  lerCorpoJson,
+  TAMANHO_MAXIMO_DO_CORPO_DA_MENSAGEM,
+} from "@/lib/channels/webchat/entrada-publica";
 import { ingerirMensagemDoChat } from "@/lib/channels/webchat/ingest";
 import { respostaProntaDoAtalho } from "@/lib/channels/webchat/resposta-pronta";
 import { assinarTokenDeVisitante, lerTokenDeVisitante } from "@/lib/channels/webchat/token";
@@ -64,16 +78,36 @@ const contatoSchema = z.object({
     .optional(),
 });
 
+/** Identificador de clique: até 512 caracteres. Fora do alfabeto seguro, a ingestão descarta. */
+const cliqueSchema = z.string().max(TAMANHO_MAXIMO_DO_CLIQUE).optional();
+
 /**
  * Onde o visitante estava quando mandou a primeira mensagem (a janela envia só na primeira).
  * Rótulo de origem, não permissão: nada aqui decide acesso. Texto acima de 200 caracteres dá 422.
  * A ingestão grava só as chaves de UTM da lista fechada (`normalizarUtm`).
+ *
+ * `cliques`: só os cinco identificadores conhecidos (outra chave dá 422). `atributos`: os que a
+ * página definiu, chave `^[a-z][a-z0-9_]{0,39}$`, no máximo 15, valor de até 200 caracteres.
  */
 const contextoSchema = z
   .object({
     href: z.string().max(200).optional(),
     referrer: z.string().max(200).optional(),
     utm: z.record(z.string(), z.string().max(200)).optional(),
+    cliques: z
+      .object({
+        gclid: cliqueSchema,
+        gbraid: cliqueSchema,
+        wbraid: cliqueSchema,
+        fbclid: cliqueSchema,
+        msclkid: cliqueSchema,
+      })
+      .strict()
+      .optional(),
+    atributos: z
+      .record(z.string().regex(CHAVE_DE_ATRIBUTO), z.string().max(TAMANHO_MAXIMO_DO_ATRIBUTO))
+      .refine((a) => Object.keys(a).length <= LIMITE_DE_ATRIBUTOS)
+      .optional(),
   })
   .strict();
 
@@ -131,7 +165,7 @@ export async function POST(req: Request) {
     );
     if (!tetoVisitante.allowed) return recusaPorLimite();
 
-    const leitura = await lerCorpoJson(req);
+    const leitura = await lerCorpoJson(req, TAMANHO_MAXIMO_DO_CORPO_DA_MENSAGEM);
     if (!leitura.ok) {
       return leitura.motivo === "grande"
         ? fail("payload_too_large", "Payload too large.", 413)
@@ -179,6 +213,8 @@ export async function POST(req: Request) {
         status: resultado.status,
         // A resposta pronta do atalho, já gravada: a janela mostra na hora, sem esperar o fluxo.
         ...(resultado.resposta ? { resposta: resultado.resposta } : {}),
+        // Primeira mensagem do visitante nesta conversa: a janela avisa a página (conversão).
+        ...(resultado.status === "ingested" && resultado.primeira ? { conversa_iniciada: true } : {}),
         // Token perto do vencimento: o navegador troca pelo novo, com o mesmo visitante.
         ...(visitante.renovar
           ? {

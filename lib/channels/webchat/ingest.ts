@@ -27,6 +27,11 @@
  * A hora do aceite é a que chega em `aceite.em` (a rota põe a do servidor), e só a
  * primeira mensagem o grava em `messages.metadata.webchat_aceite`.
  *
+ * Da página, a primeira mensagem grava `messages.metadata.webchat_pagina` (`href`, `referrer` e,
+ * quando houver, `cliques`: os identificadores de clique de anúncio) e, quando a página definiu
+ * algum, `messages.metadata.webchat_atributos`. O resultado diz `primeira: true` nesse caso: é o
+ * sinal da conversão que a janela repassa à página.
+ *
  * ─── Resposta pronta (atalho da boas-vindas) ───────────────────────────────
  *
  * Com `respostaPronta` (texto que a ROTA tirou da configuração do canal, nunca do corpo do
@@ -44,6 +49,7 @@ import { marcarConversaComMensagem } from "../marcar-conversa";
 import { aplicarEfeitosPosEntrada } from "../pos-entrada";
 
 import type { ModoDeColeta } from "./config";
+import { atributosValidos, cliquesValidos } from "./contexto-da-pagina";
 import { CANAL_WEBCHAT, NOME_DO_VISITANTE } from "./nome-do-visitante";
 import { enviarRespostaPronta, type RespostaProntaEnviada } from "./resposta-pronta";
 
@@ -81,7 +87,17 @@ export interface IngerirMensagemDoChatInput {
    * Página e UTM de onde o visitante veio. Só a primeira mensagem usa; nas seguintes é ignorado.
    * Rótulo de origem, não permissão: as UTM passam por `normalizarUtm` antes de qualquer gravação.
    */
-  contexto?: { href?: string | undefined; referrer?: string | undefined; utm?: Record<string, string> | undefined } | undefined;
+  contexto?:
+    | {
+        href?: string | undefined;
+        referrer?: string | undefined;
+        utm?: Record<string, string> | undefined;
+        /** Identificadores de clique de anúncio da URL. Só os conhecidos e bem formados são gravados. */
+        cliques?: Record<string, string | undefined> | undefined;
+        /** Atributos que a página definiu. Só os de chave e valor válidos são gravados. */
+        atributos?: Record<string, string> | undefined;
+      }
+    | undefined;
   /**
    * Resposta pronta do atalho clicado: texto fixo da CONFIGURAÇÃO do canal (a rota o resolve; o
    * corpo do pedido nunca o traz). Só a primeira mensagem do visitante usa; nas seguintes é ignorado.
@@ -99,6 +115,8 @@ export type IngerirMensagemDoChatResult =
       messageId: string | null;
       /** A resposta pronta que saiu para esta entrada. A janela a mostra na hora e a ignora no fluxo pelo `id`. */
       resposta?: RespostaProntaEnviada;
+      /** A mensagem gravada é a primeira do visitante na conversa. Só existe com `ingested`. */
+      primeira?: boolean;
     }
   | { status: "recusada"; motivo: MotivoDaRecusa; conversationId: null; messageId: null };
 
@@ -206,6 +224,7 @@ export async function ingerirMensagemDoChat(
     status: "ingested",
     conversationId,
     messageId: inserted,
+    primeira,
     ...(enviada.resposta ? { resposta: enviada.resposta } : {}),
   };
 }
@@ -234,16 +253,20 @@ export async function garantirConversaDoVisitante(
 }
 
 /**
- * O `metadata` da primeira mensagem: o aceite e a página de origem, só o que veio.
- * Sem nenhum dos dois, `undefined` — a mensagem sai sem metadata, como antes.
+ * O `metadata` da primeira mensagem: o aceite, a página de origem (com os cliques de anúncio) e os
+ * atributos da página, só o que veio. Sem nada, `undefined` — a mensagem sai sem metadata, como antes.
  */
 function metadataDaPrimeira(p: IngerirMensagemDoChatInput): Record<string, unknown> | undefined {
   const metadata: Record<string, unknown> = {};
   if (p.aceite) metadata.webchat_aceite = { versao: p.aceite.versao, em: p.aceite.em };
-  const pagina: Record<string, string> = {};
+  const pagina: Record<string, unknown> = {};
   if (p.contexto?.href) pagina.href = p.contexto.href;
   if (p.contexto?.referrer) pagina.referrer = p.contexto.referrer;
+  const cliques = cliquesValidos(p.contexto?.cliques);
+  if (Object.keys(cliques).length > 0) pagina.cliques = cliques;
   if (Object.keys(pagina).length > 0) metadata.webchat_pagina = pagina;
+  const atributos = atributosValidos(p.contexto?.atributos);
+  if (Object.keys(atributos).length > 0) metadata.webchat_atributos = atributos;
   return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 

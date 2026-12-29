@@ -18,6 +18,20 @@
  * o endereço IP de quem visita. Se o pedido falhar, ou se a conexão não tiver tema, a bolha
  * fica como sempre foi: cinza, com "Chat".
  *
+ * O que sai da PÁGINA para a janela do chat (o iframe, na origem do CRM, por `postMessage` com
+ * destino fixo nessa origem): o endereço da página só com origem, caminho e os `utm_*` (sem
+ * fragmento, sem userinfo e sem nenhum outro parâmetro), o referrer reduzido a origem + caminho,
+ * os `utm_*`, os identificadores de clique de anúncio da URL (`gclid`, `gbraid`, `wbraid`,
+ * `fbclid` e `msclkid`, inteiros ou nada, num campo separado e NUNCA dentro do endereço) e os
+ * atributos que a própria página entregou por `window.__webchat.atributos` (ou
+ * `window.__webchatAtributos`). Token, e-mail, cookie e demais parâmetros da URL não saem daqui.
+ * A janela só usa isso na primeira mensagem do visitante.
+ *
+ * API da página (`window.__webchat`): `abrir()`, `fechar()`, `alternar()`, `atributos(obj)` e
+ * `remover()`. Na primeira mensagem do visitante a bolha avisa a página: `dataLayer.push` com o
+ * evento de `data-webchat-evento` (padrão `webchat_conversa_iniciada`) e o evento
+ * `webchat:conversa-iniciada` em `window`.
+ *
  * Escrito em JavaScript simples, sem módulo e sem build, porque é servido como arquivo
  * estático de public/ (como public/notify-sw.js e public/rastreio/v1.js).
  */
@@ -42,6 +56,20 @@
   var SVG_NS = "http://www.w3.org/2000/svg";
   // O balão de conversa que o círculo da bolha mostra quando o tema não traz imagem.
   var ICONE_DE_CONVERSA = "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z";
+  // Identificadores de clique de anúncio lidos da URL. Identificador não é rótulo: passa INTEIRO
+  // (até 512 caracteres, só o alfabeto seguro de URL) ou não passa. Cortado, ele continua
+  // parecendo válido e não casa com clique nenhum (o mesmo teto de `fbclidInteiro`, no servidor).
+  var NOMES_DE_CLIQUE = ["gclid", "gbraid", "wbraid", "fbclid", "msclkid"];
+  var CLIQUE_VALIDO = /^[A-Za-z0-9._~-]{1,512}$/;
+  // Atributos da página: chave curta em minúsculas, no máximo 15, valor de até 200 caracteres.
+  var CHAVE_DE_ATRIBUTO = /^[a-z][a-z0-9_]{0,39}$/;
+  var LIMITE_DE_ATRIBUTOS = 15;
+  // Controles C0 (menos tab e quebra de linha), DEL, C1 e os de direção: saem do valor do atributo.
+  var CARACTERES_PROIBIDOS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
+  // Nome do evento de conversão no dataLayer (`data-webchat-evento` no próprio script).
+  var NOME_DE_EVENTO = /^[A-Za-z0-9_.:-]{1,60}$/;
+  var EVENTO_PADRAO = "webchat_conversa_iniciada";
+  var EVENTO_DA_JANELA = "webchat:conversa-iniciada";
 
   /** Origem (esquema + host + porta) do src do script. Só https, ou http em loopback. */
   function origemDoScript(src) {
@@ -172,8 +200,9 @@
 
   /**
    * O que vai ao iframe: `href` sem fragmento e sem parâmetro que não seja utm_*,
-   * `referrer` reduzido a origem + caminho e os `utm_*` (aparados e cortados em 200 caracteres).
-   * Token, e-mail e demais parâmetros do site não saem daqui.
+   * `referrer` reduzido a origem + caminho, os `utm_*` (aparados e cortados em 200 caracteres) e,
+   * separados em `cliques`, os identificadores de clique de anúncio (aparados, inteiros ou nada).
+   * Os cliques NÃO entram no `href`. Token, e-mail e demais parâmetros do site não saem daqui.
    */
   function montarContexto(loc, doc) {
     var url = new URL(loc.href);
@@ -182,6 +211,12 @@
       if (!url.searchParams.has(nome)) return;
       var valor = (url.searchParams.get(nome) || "").trim().slice(0, LIMITE_DO_VALOR);
       if (valor) utm[nome] = valor;
+    });
+    var cliques = {};
+    NOMES_DE_CLIQUE.forEach(function (nome) {
+      if (!url.searchParams.has(nome)) return;
+      var valor = (url.searchParams.get(nome) || "").trim();
+      if (CLIQUE_VALIDO.test(valor)) cliques[nome] = valor;
     });
 
     // Origem + caminho, sem userinfo (user:pass@) e sem fragmento; na query, só os utm_*.
@@ -196,7 +231,54 @@
       href: consulta ? base + "?" + consulta : base,
       referrer: referrerLimpo(doc ? doc.referrer : ""),
       utm: utm,
+      cliques: cliques,
     };
+  }
+
+  /**
+   * Função pura: o valor de um atributo da página, pronto para ir ao iframe, ou null quando não
+   * serve. Texto, número finito ou booleano, convertido para texto, sem caractere de controle,
+   * aparado e cortado em 200 caracteres. Texto vazio devolve "" (é o pedido de remover a chave).
+   */
+  function valorDeAtributo(valor) {
+    var texto;
+    if (typeof valor === "string") texto = valor;
+    else if (typeof valor === "number" && isFinite(valor)) texto = String(valor);
+    else if (typeof valor === "boolean") texto = valor ? "true" : "false";
+    else return null;
+    return texto.replace(CARACTERES_PROIBIDOS, "").trim().slice(0, LIMITE_DO_VALOR);
+  }
+
+  /**
+   * Função pura: os atributos de `atuais` com os de `novos` por cima, num objeto novo. Chave fora
+   * de `^[a-z][a-z0-9_]{0,39}$` ou valor que não serve é ignorado em silêncio; valor vazio remove
+   * a chave; chave nova além da 15ª é ignorada. `atuais` não muda.
+   */
+  function mesclarAtributos(atuais, novos) {
+    var saida = {};
+    var base = atuais && typeof atuais === "object" ? atuais : {};
+    Object.keys(base).forEach(function (chave) {
+      saida[chave] = base[chave];
+    });
+    if (!novos || typeof novos !== "object" || Array.isArray(novos)) return saida;
+    Object.keys(novos).forEach(function (chave) {
+      if (!CHAVE_DE_ATRIBUTO.test(chave)) return;
+      var valor = valorDeAtributo(novos[chave]);
+      if (valor === null) return;
+      var existe = Object.prototype.hasOwnProperty.call(saida, chave);
+      if (valor === "") {
+        if (existe) delete saida[chave];
+        return;
+      }
+      if (!existe && Object.keys(saida).length >= LIMITE_DE_ATRIBUTOS) return;
+      saida[chave] = valor;
+    });
+    return saida;
+  }
+
+  /** Função pura: o nome do evento de conversão, se bater `^[A-Za-z0-9_.:-]{1,60}$`; senão, o padrão. */
+  function nomeDoEvento(bruto) {
+    return typeof bruto === "string" && NOME_DE_EVENTO.test(bruto) ? bruto : EVENTO_PADRAO;
   }
 
   /** Só aceita a mensagem que vem da origem do CRM E da janela do iframe desta bolha. */
@@ -240,8 +322,66 @@
     return null;
   }
 
+  /** Nome do evento de conversão, lido de `data-webchat-evento` no próprio script (padrão quando falta ou é inválido). */
+  function eventoDoScript() {
+    try {
+      var scripts = document.querySelectorAll("script[src]");
+      for (var i = 0; i < scripts.length; i++) {
+        if (/\/webchat\.js(\?|$)/.test(scripts[i].src)) {
+          var evento = scripts[i].getAttribute("data-webchat-evento");
+          if (typeof evento === "string" && evento !== "") return nomeDoEvento(evento);
+        }
+      }
+    } catch (erro) {
+      // ignora
+    }
+    return EVENTO_PADRAO;
+  }
+
+  /**
+   * Avisa a página que a conversa começou: `dataLayer.push({ event })` (o Gerenciador de Tags lê
+   * daí) e o evento `webchat:conversa-iniciada` em `window`. Cada um no seu `try`: um dataLayer
+   * estranho da página não impede o outro aviso, e nada aqui lança.
+   */
+  function avisarConversaIniciada(nome) {
+    try {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({ event: nome });
+    } catch (erro) {
+      // dataLayer da página sem push: segue para o evento
+    }
+    try {
+      window.dispatchEvent(new CustomEvent(EVENTO_DA_JANELA));
+    } catch (erro) {
+      // navegador sem CustomEvent: nada a fazer
+    }
+  }
+
   // Widget vivo: o que `remover()` desmonta. null quando não há nada montado.
   var instancia = null;
+  // Atributos que a página entregou. Vivem fora da montagem: `remover()` não os perde.
+  var atributosDaPagina = {};
+  // A conversão é avisada no máximo uma vez por carregamento do script, mesmo que a janela avise
+  // de novo (a janela já avisa uma vez por carga, e o servidor só confirma a primeira mensagem).
+  var conversaIniciadaAvisada = false;
+
+  /** `window.__webchat.atributos(obj)`: acrescenta, troca ou (com valor vazio) remove atributos. */
+  function definirAtributos(novos) {
+    var antes = JSON.stringify(atributosDaPagina);
+    atributosDaPagina = mesclarAtributos(atributosDaPagina, novos);
+    if (instancia && JSON.stringify(atributosDaPagina) !== antes) instancia.enviarContexto();
+  }
+
+  /** `abrir()`, `fechar()` e `alternar()`: sem widget montado, não fazem nada e não lançam. */
+  function abrir() {
+    if (instancia) instancia.abrir();
+  }
+  function fechar() {
+    if (instancia) instancia.fechar();
+  }
+  function alternar() {
+    if (instancia) instancia.alternar();
+  }
 
   /**
    * Desmonta o widget montado: tira o iframe e a bolha do DOM, remove os listeners de
@@ -272,6 +412,7 @@
     var formato = formatoDoScript(src);
     var posicao = posicaoDoScript(src);
     var alvo = alvoDoScript(src);
+    var eventoDeConversao = eventoDoScript();
     if (!origem || !chave) return;
 
     window.__webchatMontado = true;
@@ -758,7 +899,14 @@
       if (!iframe.contentWindow) return;
       var contexto = montarContexto(window.location, document);
       iframe.contentWindow.postMessage(
-        { tipo: "contexto", href: contexto.href, referrer: contexto.referrer, utm: contexto.utm },
+        {
+          tipo: "contexto",
+          href: contexto.href,
+          referrer: contexto.referrer,
+          utm: contexto.utm,
+          cliques: contexto.cliques,
+          atributos: mesclarAtributos(atributosDaPagina, null),
+        },
         origem,
       );
     }
@@ -774,9 +922,13 @@
       else bolha.focus();
     }
 
+    function abrirPagina() {
+      window.open(origem + "/chat/" + chave, "_blank", "noopener,noreferrer");
+    }
+
     bolha.addEventListener("click", function () {
       if (formato === "pagina") {
-        window.open(origem + "/chat/" + chave, "_blank", "noopener,noreferrer");
+        abrirPagina();
         return;
       }
       abrirOuFechar(!aberto);
@@ -833,6 +985,12 @@
             }
           }, a.autoAbrirSegundos * 1000);
         }
+      } else if (dado.tipo === "conversa-iniciada") {
+        // Primeira mensagem do visitante (a janela só avisa quando o servidor confirma que é a
+        // primeira da conversa). Uma vez por carregamento da página, no máximo.
+        if (conversaIniciadaAvisada) return;
+        conversaIniciadaAvisada = true;
+        avisarConversaIniciada(eventoDeConversao);
       } else if (dado.tipo === "tema") {
         // A janela tem tema (só o aviso importa; a mensagem não traz dado nenhum).
         janelaComTema = true;
@@ -872,10 +1030,32 @@
       window.__webchatMontado = false;
     }
 
-    instancia = { desmontar: desmontar };
-    // API pública: o site de página única desmonta ao navegar para onde o chat não aparece.
+    instancia = {
+      desmontar: desmontar,
+      enviarContexto: enviarContexto,
+      // `pagina` abre a janela numa aba, como o clique na bolha; `embutido` está sempre à vista.
+      abrir: function () {
+        if (formato === "pagina") abrirPagina();
+        else if (formato !== "embutido" && !aberto) abrirOuFechar(true);
+      },
+      fechar: function () {
+        if (formato !== "pagina" && formato !== "embutido" && aberto) abrirOuFechar(false);
+      },
+      alternar: function () {
+        if (formato === "pagina") abrirPagina();
+        else if (formato !== "embutido") abrirOuFechar(!aberto);
+      },
+    };
+    // Atributos que a página definiu ANTES de o script carregar (ele carrega `async`).
+    atributosDaPagina = mesclarAtributos(atributosDaPagina, window.__webchatAtributos);
+    // API pública: o site de página única desmonta ao navegar para onde o chat não aparece; os
+    // botões da página abrem e fecham o chat; a página entrega atributos de origem do lead.
     if (typeof window.__webchat !== "object" || window.__webchat === null) window.__webchat = {};
     window.__webchat.remover = remover;
+    window.__webchat.abrir = abrir;
+    window.__webchat.fechar = fechar;
+    window.__webchat.alternar = alternar;
+    window.__webchat.atributos = definirAtributos;
 
     // Embutido: o iframe vive dentro do elemento alvo marcado no próprio script.
     // Sem alvo achado, seletor inválido ou elemento ausente: não cria nada e não lança.
@@ -936,6 +1116,8 @@
       aceitarMensagem: aceitarMensagem,
       ajustesDaMensagem: ajustesDaMensagem,
       aparenciaDaResposta: aparenciaDaResposta,
+      mesclarAtributos: mesclarAtributos,
+      nomeDoEvento: nomeDoEvento,
     };
   }
 

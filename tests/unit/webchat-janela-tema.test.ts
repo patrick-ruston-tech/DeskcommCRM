@@ -2290,6 +2290,23 @@ describe("atalho com descrição e com resposta pronta", () => {
     expect(ordem).toEqual(["visitante", "atendimento"]);
   });
 
+  it("clique no atalho que inicia a conversa (servidor diz conversa_iniciada) avisa a página uma vez", async () => {
+    const b = await abrirJanela(TEMA, {
+      mensagens: (corpo) =>
+        json(201, {
+          data: { mensagem_id: corpo.mensagem_id, status: "ingested", resposta: PRONTA, conversa_iniciada: true },
+        }),
+    });
+    await aceitar();
+    cartao("Quero um orçamento").click();
+    await esperarTudo();
+
+    const avisos = b.pai.postMessage.mock.calls.filter(
+      (c) => (c[0] as { tipo?: string }).tipo === "conversa-iniciada",
+    );
+    expect(avisos).toHaveLength(1);
+  });
+
   it("a resposta pronta aparece uma vez só: o fluxo traz a mesma linha depois e ela é ignorada", async () => {
     const b = await abrirJanela(TEMA, { mensagens: servidor });
     await aceitar();

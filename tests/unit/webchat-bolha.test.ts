@@ -141,6 +141,7 @@ describe("montarContexto", () => {
       href: "https://loja.exemplo.com.br/contato",
       referrer: "",
       utm: {},
+      cliques: {},
     });
   });
 });
