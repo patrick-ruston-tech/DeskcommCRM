@@ -1240,7 +1240,7 @@ data: ${JSON.stringify(aberta)}
     const r = await chegarAConversaComContexto({
       href: "https://example.com/lp",
       cliques: { gclid: " Cj0KCQ-abc ", fbclid: "a b", ttclid: "x", msclkid: "m".repeat(513) },
-      atributos: { origem_lp: " lp-telhado ", Ruim: "x", numero: 3, vazio: "  ", linha_interesse: "telhas" },
+      atributos: { campanha_interna: " produto-x ", Ruim: "x", numero: 3, vazio: "  ", produto_interesse: "produto-x" },
     });
     digitarEEnviar("Oi");
     await esperarTudo();
@@ -1251,7 +1251,7 @@ data: ${JSON.stringify(aberta)}
     expect(primeira!.contexto).toEqual({
       href: "https://example.com/lp",
       cliques: { gclid: "Cj0KCQ-abc" },
-      atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+      atributos: { campanha_interna: "produto-x", produto_interesse: "produto-x" },
     });
     expect("contexto" in segunda!).toBe(false);
   });
@@ -1320,6 +1320,89 @@ data: ${JSON.stringify(aberta)}
     expect(avisosDeConversa(pai)).toHaveLength(0);
   });
 
+  it("servidor antigo recusa (422) cliques/atributos: a 1ª mensagem é reenviada UMA vez sem eles, com o mesmo id", async () => {
+    const r = roteador({
+      mensagens: (corpo) => {
+        const ctx = (corpo as { contexto?: Record<string, unknown> }).contexto;
+        return ctx && ("cliques" in ctx || "atributos" in ctx)
+          ? json(422, { error: { code: "validation_failed" } })
+          : json(201, { data: { mensagem_id: corpo.mensagem_id, status: "ingested" } });
+      },
+    });
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    enviarContextoDoPai(pai, {
+      href: "https://example.com/lp",
+      utm: { utm_source: "ig" },
+      cliques: { gclid: "Cj0KCQ-abc" },
+      atributos: { campanha_interna: "produto-x" },
+    });
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    digitarEEnviar("Oi");
+    await esperarTudo();
+    await esperarTudo();
+
+    const corpos = corposDeMensagens(r.chamadas);
+    expect(corpos).toHaveLength(2);
+    expect(corpos[1]!.mensagem_id).toBe(corpos[0]!.mensagem_id);
+    expect(corpos[1]!.contexto).toEqual({ href: "https://example.com/lp", utm: { utm_source: "ig" } });
+    expect(temTexto("Confira os dados")).toBe(false);
+    expect(temTexto("enviando")).toBe(false);
+  });
+
+  it("422 de novo sem os campos novos: não entra em laço e volta ao tratamento de sempre", async () => {
+    const r = roteador({ mensagens: () => json(422, { error: { code: "validation_failed" } }) });
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    enviarContextoDoPai(pai, { cliques: { gclid: "abc" }, atributos: { campanha_interna: "x" } });
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    digitarEEnviar("Oi");
+    await esperarTudo();
+    await esperarTudo();
+
+    expect(corposDeMensagens(r.chamadas)).toHaveLength(2);
+    expect(temTexto("Confira os dados")).toBe(true);
+  });
+
+  it("422 sem cliques nem atributos no corpo segue o tratamento de sempre, sem reenvio", async () => {
+    const r = roteador({ mensagens: () => json(422, { error: { code: "validation_failed" } }) });
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    enviarContextoDoPai(pai, { href: "https://example.com/" });
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    digitarEEnviar("Oi");
+    await esperarTudo();
+
+    expect(corposDeMensagens(r.chamadas)).toHaveLength(1);
+  });
+
+  it("contexto com caracteres de 3 bytes que passaria de 15 KB: a janela tira atributos do fim até caber", async () => {
+    const r = roteador();
+    const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
+    const atributos = Object.fromEntries(
+      Array.from({ length: 15 }, (_v, i) => [`chave_${String(i).padStart(2, "0")}`, "€".repeat(200)]),
+    );
+    const utm = Object.fromEntries(
+      ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"].map((n) => [n, "€".repeat(200)]),
+    );
+    enviarContextoDoPai(pai, { href: "https://example.com/lp", utm, cliques: { gclid: "abc" }, atributos });
+    botao("Aceitar e continuar").click();
+    await esperarTudo();
+    digitarEEnviar("€".repeat(2000));
+    await esperarTudo();
+
+    const chamada = r.chamadas.find((c) => c.url.endsWith("/mensagens"))!;
+    const bytes = new TextEncoder().encode(String(chamada.init.body)).length;
+    expect(bytes).toBeLessThanOrEqual(15360);
+    const ctx = (JSON.parse(String(chamada.init.body)) as { contexto: Record<string, Record<string, string>> }).contexto;
+    expect(ctx.utm).toEqual(utm);
+    expect(ctx.href as unknown).toBe("https://example.com/lp");
+    const ficaram = Object.keys(ctx.atributos ?? {});
+    expect(ficaram.length).toBeLessThan(15);
+    // Saem do FIM: os que ficam são os primeiros, em ordem.
+    expect(ficaram).toEqual(Object.keys(atributos).slice(0, ficaram.length));
+  });
+
   it("envio recusado não avisa a página", async () => {
     const r = roteador({ mensagens: () => json(500, { error: { code: "internal_error" } }) });
     const { pai } = await abrirJanela(r.fn, SOMENTE_CONVERSA);
@@ -1329,6 +1412,55 @@ data: ${JSON.stringify(aberta)}
     await esperarTudo();
 
     expect(avisosDeConversa(pai)).toHaveLength(0);
+  });
+});
+
+describe("cortarCorpoPorBytes", () => {
+  const corte = (modulo as unknown as {
+    cortarCorpoPorBytes: (corpo: unknown, limite: number) => Record<string, unknown>;
+    bytesUtf8: (texto: string) => number;
+  });
+
+  it("mede bytes em UTF-8 (1, 2, 3 e 4 bytes)", () => {
+    expect(corte.bytesUtf8("a")).toBe(1);
+    expect(corte.bytesUtf8("ã")).toBe(2);
+    expect(corte.bytesUtf8("€")).toBe(3);
+    expect(corte.bytesUtf8("😀")).toBe(4);
+    expect(corte.bytesUtf8("aã€😀")).toBe(new TextEncoder().encode("aã€😀").length);
+  });
+
+  it("corpo que cabe volta o mesmo objeto", () => {
+    const corpo = { texto: "oi", contexto: { atributos: { a: "1" } } };
+    expect(corte.cortarCorpoPorBytes(corpo, 1000)).toBe(corpo);
+  });
+
+  it("tira atributos do fim, depois cliques, sem mexer no texto, na página e nas UTMs, nem no corpo de entrada", () => {
+    const corpo = {
+      texto: "ã".repeat(50),
+      contexto: {
+        href: "https://example.com/",
+        utm: { utm_source: "ç".repeat(20) },
+        cliques: { gclid: "g".repeat(100), fbclid: "f".repeat(100) },
+        atributos: { primeiro: "é".repeat(100), segundo: "é".repeat(100), terceiro: "é".repeat(100) },
+      },
+    };
+    const original = JSON.stringify(corpo);
+    const limite = new TextEncoder().encode(original).length - 250;
+
+    const saida = corte.cortarCorpoPorBytes(corpo, limite) as typeof corpo;
+
+    expect(new TextEncoder().encode(JSON.stringify(saida)).length).toBeLessThanOrEqual(limite);
+    expect(Object.keys(saida.contexto.atributos)).toEqual(["primeiro"]);
+    expect(saida.contexto.cliques).toEqual(corpo.contexto.cliques);
+    expect(saida.texto).toBe(corpo.texto);
+    expect(saida.contexto.utm).toEqual(corpo.contexto.utm);
+    expect(JSON.stringify(corpo)).toBe(original);
+  });
+
+  it("sem atributos nem cliques que bastem, vai sem eles e sem as chaves vazias", () => {
+    const corpo = { texto: "€".repeat(100), contexto: { cliques: { gclid: "g" }, atributos: { a: "1" } } };
+    const saida = corte.cortarCorpoPorBytes(corpo, 50);
+    expect(saida).toEqual({ texto: "€".repeat(100) });
   });
 });
 

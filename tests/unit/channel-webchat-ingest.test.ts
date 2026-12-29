@@ -605,7 +605,7 @@ describe("origem da página e contexto — só na primeira mensagem", () => {
         referrer: "https://busca.example/",
         utm: { utm_source: "g" },
         cliques: { gclid: "Cj0KCQ-abc_1", fbclid: "IwAR0.x~y", msclkid: "a b", wbraid: undefined },
-        atributos: { origem_lp: " lp-telhado ", linha_interesse: "telhas", Ruim: "x", vazio: " " },
+        atributos: { campanha_interna: " produto-x ", produto_interesse: "produto-x", Ruim: "x", vazio: " " },
       },
     });
 
@@ -617,7 +617,7 @@ describe("origem da página e contexto — só na primeira mensagem", () => {
         referrer: "https://busca.example/",
         cliques: { gclid: "Cj0KCQ-abc_1", fbclid: "IwAR0.x~y" },
       },
-      webchat_atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+      webchat_atributos: { campanha_interna: "produto-x", produto_interesse: "produto-x" },
     });
   });
 
@@ -638,14 +638,14 @@ describe("origem da página e contexto — só na primeira mensagem", () => {
 
   it("segunda mensagem não grava cliques nem atributos e não diz primeira", async () => {
     const falso = cenario();
-    await ingerir(falso, { contexto: { atributos: { origem_lp: "a" } } });
+    await ingerir(falso, { contexto: { atributos: { campanha_interna: "a" } } });
     vincularConversa(falso);
 
     const r = await ingerir(falso, {
       mensagemId: "m-2",
       texto: "segunda",
       aceite: undefined,
-      contexto: { cliques: { gclid: "outro" }, atributos: { origem_lp: "b" } },
+      contexto: { cliques: { gclid: "outro" }, atributos: { campanha_interna: "b" } },
     });
 
     expect(r).toMatchObject({ status: "ingested", primeira: false });

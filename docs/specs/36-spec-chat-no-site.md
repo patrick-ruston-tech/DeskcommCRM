@@ -431,11 +431,22 @@ Status: **F5 entregue** (código das tarefas 1 e 2 da fatia; sem migration e sem
 
     ```html
     <script>
-      window.__webchatAtributos = { origem_lp: "lp-exemplo", linha_interesse: "telhas" };
+      window.__webchatAtributos = { campanha_interna: "campanha-x", produto_interesse: "produto-x" };
     </script>
     <script src="https://<crm>/webchat.js?k=wck_..." data-webchat-evento="loja_chat_conversa" async></script>
-    <button onclick="window.__webchat && window.__webchat.abrir()">Fale conosco</button>
+    <button onclick="window.__webchat && typeof window.__webchat.abrir === 'function' && window.__webchat.abrir()">Fale conosco</button>
     ```
+  - A conferência `typeof window.__webchat.abrir === "function"` não é enfeite: um `webchat.js`
+    anterior a esta API (guardado em cache, ou depois de voltar a versão) cria `window.__webchat` só
+    com `remover`. Depois de publicar, purgue `webchat.js` e `webchat-janela.js` no cache da CDN
+    antes de avisar quem cola o código.
+  - **Formato `pagina` (nova aba):** a janela abre fora da página do site, sem iframe e sem ponte
+    com ela. Nesse formato não há evento de conversão na página, nem atributos, nem cliques: a
+    primeira mensagem grava só o que a própria janela sabe.
+  - Janela nova com servidor anterior a `cliques`/`atributos` (422 na primeira mensagem): a janela
+    reenvia UMA vez sem os dois, com o mesmo `mensagem_id`. Antes de enviar, a janela mede o corpo
+    em bytes (UTF-8) e, acima de 15 KB, tira atributos e depois cliques, do fim para o começo, até
+    caber no teto de 16 KB da rota.
 - **Não entrou:**
   - Relatório por página de origem. O relatório agrupa por canal; por página fica para quando um pedido for medido.
   - Não medido: o filtro de canal da Inbox pela conexão do chat, e o rótulo de origem do chat na ficha do contato pela tela.

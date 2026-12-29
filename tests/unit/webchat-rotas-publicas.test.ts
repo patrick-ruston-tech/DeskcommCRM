@@ -657,7 +657,7 @@ describe("POST /api/v1/webchat/mensagens", () => {
           contexto: {
             href: "https://loja.example/",
             cliques: { gclid: "Cj0KCQ-abc_123", fbclid: "IwAR0xyz" },
-            atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+            atributos: { campanha_interna: "produto-x", produto_interesse: "produto-x" },
           },
         },
         tokenDeVisitante(),
@@ -667,7 +667,7 @@ describe("POST /api/v1/webchat/mensagens", () => {
     expect(h.ingerir.mock.calls[0]![1]).toMatchObject({
       contexto: {
         cliques: { gclid: "Cj0KCQ-abc_123", fbclid: "IwAR0xyz" },
-        atributos: { origem_lp: "lp-telhado", linha_interesse: "telhas" },
+        atributos: { campanha_interna: "produto-x", produto_interesse: "produto-x" },
       },
     });
   });

@@ -33,7 +33,7 @@ describe("atributosValidos", () => {
   it("guarda chave no formato com valor de texto limpo, aparado e cortado em 200", () => {
     expect(
       atributosValidos({
-        origem_lp: " lp ",
+        campanha_interna: " lp ",
         longo: "x".repeat(250),
         controle: "a\u0000b\u2066c",
         Ruim: "x",
@@ -41,7 +41,7 @@ describe("atributosValidos", () => {
         numero: 3,
         vazio: "  ",
       }),
-    ).toEqual({ origem_lp: "lp", longo: "x".repeat(200), controle: "abc" });
+    ).toEqual({ campanha_interna: "lp", longo: "x".repeat(200), controle: "abc" });
   });
 
   it(`no máximo ${LIMITE_DE_ATRIBUTOS} atributos`, () => {

@@ -101,9 +101,9 @@ describe("mesclarAtributos", () => {
     expect(
       modulo.mesclarAtributos(
         {},
-        { origem_lp: "  telhado  ", quantidade: 3, ativo: true, longo: "x".repeat(250) },
+        { campanha_interna: " produto-x ", quantidade: 3, ativo: true, longo: "x".repeat(250) },
       ),
-    ).toEqual({ origem_lp: "telhado", quantidade: "3", ativo: "true", longo: "x".repeat(200) });
+    ).toEqual({ campanha_interna: "produto-x", quantidade: "3", ativo: "true", longo: "x".repeat(200) });
   });
 
   it("ignora em silêncio chave fora do formato e valor que não serve", () => {
@@ -289,7 +289,7 @@ describe("API da página no DOM", () => {
       api.abrir();
       api.fechar();
       api.alternar();
-      api.atributos({ origem_lp: "x" });
+      api.atributos({ campanha_interna: "x" });
     }).not.toThrow();
     expect(document.querySelector("iframe")).toBeNull();
     expect(document.querySelector("button")).toBeNull();
@@ -314,28 +314,28 @@ describe("API da página no DOM", () => {
       expect(String(ultimoContexto(janela).href)).not.toContain("gclid");
 
       const antes = janela.postMessage.mock.calls.length;
-      api.atributos({ origem_lp: "lp-telhado", origem_cta: "topo", Ruim: "x" });
+      api.atributos({ campanha_interna: "produto-x", secao_da_pagina: "topo", Ruim: "x" });
       expect(janela.postMessage.mock.calls.length).toBe(antes + 1);
-      expect(ultimoContexto(janela).atributos).toEqual({ origem_lp: "lp-telhado", origem_cta: "topo" });
+      expect(ultimoContexto(janela).atributos).toEqual({ campanha_interna: "produto-x", secao_da_pagina: "topo" });
       expect(janela.postMessage.mock.calls.at(-1)![1]).toBe(ORIGEM_CRM);
 
       // Nada mudou: não reenvia.
-      api.atributos({ origem_lp: "lp-telhado", Ruim: "y" });
+      api.atributos({ campanha_interna: "produto-x", Ruim: "y" });
       expect(janela.postMessage.mock.calls.length).toBe(antes + 1);
 
-      api.atributos({ origem_cta: "" });
-      expect(ultimoContexto(janela).atributos).toEqual({ origem_lp: "lp-telhado" });
+      api.atributos({ secao_da_pagina: "" });
+      expect(ultimoContexto(janela).atributos).toEqual({ campanha_interna: "produto-x" });
     } finally {
       window.history.replaceState(null, "", "/");
     }
   });
 
   it("lê window.__webchatAtributos definido antes de o script montar", () => {
-    w.__webchatAtributos = { linha_interesse: "telhas", Invalida: "x" };
+    w.__webchatAtributos = { produto_interesse: "produto-x", Invalida: "x" };
     const { janela } = montarNoDom();
     dispararMensagem({ tipo: "pronto" }, ORIGEM_CRM, janela);
 
-    expect(ultimoContexto(janela).atributos).toEqual({ linha_interesse: "telhas" });
+    expect(ultimoContexto(janela).atributos).toEqual({ produto_interesse: "produto-x" });
   });
 
   // ---------- evento de conversão ----------

@@ -11,9 +11,12 @@ export const TAMANHO_MAXIMO_DO_CORPO = 8192;
 /**
  * Teto do corpo do envio de MENSAGEM. A primeira mensagem leva, além do texto (até 2.000
  * caracteres, até 6 KB em UTF-8) e da coleta, o contexto da página: página, referrer, UTMs, até 5
- * identificadores de clique inteiros (até 512 cada) e até 15 atributos (chave de 40 e valor de 200).
- * No pior caso isso passa de 8 KB, e a primeira mensagem daria 413 sem chance de reenvio; com 16 KB
- * o pior caso cabe. As outras rotas públicas seguem no teto de 8 KB.
+ * identificadores de clique inteiros (até 512 cada, só ASCII) e até 15 atributos (chave de 40 e
+ * valor de 200 caracteres). Com ASCII o pior caso cabe em 16 KB; com caracteres de 2 ou 3 bytes
+ * nas UTMs e nos atributos ele passa. Por isso a janela (`cortarCorpoPorBytes`, em
+ * public/webchat-janela.js) mede o corpo em bytes antes de enviar e, acima de 15 KB, tira os
+ * atributos e depois os cliques, do fim para o começo, até caber. As outras rotas públicas seguem
+ * no teto de 8 KB.
  */
 export const TAMANHO_MAXIMO_DO_CORPO_DA_MENSAGEM = 16384;
 
